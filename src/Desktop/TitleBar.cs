@@ -1,0 +1,166 @@
+using System;
+using System.IO;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
+using static Worklog.Desktop.Ui;
+
+namespace Worklog.Desktop;
+
+internal sealed partial class MainWindow
+{
+    readonly Border headerContent = new();
+    Button pinButton = null!, filterButton = null!;
+    Point? buttonPress;
+
+    void ConfigureTitleBar()
+    {
+        // Keep window controls stationary in list, search and quick-add modes.
+        header.Padding = new Thickness(9, 0, 5, 0);
+        var bar = GridOf(-1, 11, 27, 27);
+        Place(bar, 0, headerContent);
+        Place(bar, 1, new Border
+        {
+            Width = 1,
+            Height = 15,
+            Background = B("#41434C"),
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        pinButton = Btn(Glyph("pin"), "窗口置顶", () => ActionSafe(() =>
+        {
+            store.Execute("config set", "topmost", new() { ["value"] = (!Topmost).ToString() });
+        }), 26, 26);
+        AutomationProperties.SetAutomationId(pinButton, "PinWindow");
+        Place(bar, 2, pinButton);
+        var close = Btn(Glyph("close", "#BEC1CB", 16), "关闭到托盘", Conceal, 26, 26);
+        AutomationProperties.SetAutomationId(close, "CloseToTray");
+        close.MouseEnter += (_, _) => close.Content = Glyph("close", Red, 16);
+        close.MouseLeave += (_, _) => close.Content = Glyph("close", "#BEC1CB", 16);
+        Place(bar, 3, close);
+        header.Child = bar;
+
+        root.PreviewMouseLeftButtonDown += WindowPress;
+        root.PreviewMouseMove += WindowDrag;
+        root.PreviewMouseLeftButtonUp += (_, _) => buttonPress = null;
+    }
+
+    void SyncPin()
+    {
+        Topmost = state.Config.Topmost;
+        var pin = Glyph("pin", Topmost ? Accent : "#B4B8C4", 16);
+        if (!Topmost)
+        {
+            pin.RenderTransformOrigin = new Point(.5, .5);
+            pin.RenderTransform = new RotateTransform(35);
+        }
+        pinButton.Content = pin;
+        pinButton.Background = Topmost ? B("#463028") : Brushes.Transparent;
+        string label = Topmost ? "取消置顶" : "窗口置顶";
+        pinButton.ToolTip = label;
+        AutomationProperties.SetName(pinButton, label);
+    }
+
+    void DrawHeader()
+    {
+        editing = false; query = "";
+        var tools = GridOf(-1, 26, 26, 26, 26);
+        var left = Row();
+        left.HorizontalAlignment = HorizontalAlignment.Left;
+        if (view == "all")
+        {
+            var mark = Mark("w", "#E7622F", 20);
+            mark.ToolTip = "Worklog · 拖动窗口";
+            mark.Cursor = Cursors.SizeAll;
+            left.Children.Add(Gap(mark, r: 5));
+        }
+        count = Text("0", 11, view == "all" ? "#C9CDD7" : Accent, true);
+        var badge = new Border
+        {
+            Background = B(view == "all" ? "#34363F" : "#463028"),
+            CornerRadius = new CornerRadius(5),
+            Height = 18,
+            Padding = new Thickness(5, 0, 5, 0),
+            Child = count,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var filterLabel = Row();
+        if (view != "all")
+            filterLabel.Children.Add(Gap(Text(labels[filters.IndexOf(view)], 11, Accent), r: 4));
+        filterLabel.Children.Add(badge);
+        filterLabel.Children.Add(Gap(Glyph("down", Muted, 12), 2));
+        filterButton = Btn(filterLabel, "任务筛选", ViewMenu, height: 26);
+        filterButton.Padding = new Thickness(2, 0, 2, 0);
+        left.Children.Add(filterButton);
+        left.Children.Add(Gap(Btn(Mark("plus", "#E96A39", 21), "新建任务 · N", QuickAdd, 26, 26), 4));
+        Place(tools, 0, left);
+
+        var actions = new (string Icon, string Tip, Action Run)[] {
+            ("search", "搜索 · Ctrl K", () => Input(false)),
+            ("notes", "便签 · B 新建", () => Editors.Notes(this, store)),
+            ("logs", "工作日志 · L 记录", () => Editors.Logs(this, store)),
+            ("more", "更多", More)
+        };
+        int column = 1;
+        foreach (var (glyph, tip, run) in actions)
+            Place(tools, column++, Btn(Glyph(glyph, "#B3B5C1"), tip, () => ActionSafe(run), 25, 26));
+        headerContent.Child = tools;
+    }
+
+    // A click on a title-bar icon is a command. A drag from the same spot
+    // moves the window after the system drag threshold. Never capture text selection.
+    internal bool CanDragFrom(DependencyObject? source, out bool overButton)
+    {
+        overButton = false;
+        while (source is Visual)
+        {
+            if (source is TextBoxBase or ScrollBar || source == notice) return false;
+            if (source is ButtonBase) overButton = true;
+            if (source == headerContent && editing) return false;
+            if (source == header) return true;
+            if (source == rows && overButton) return false;
+            if (source is Grid { Tag: string } row && row.Parent == rows) return false;
+            if (source == scroll || source == footer) return !overButton;
+            source = VisualTreeHelper.GetParent(source);
+        }
+        return false;
+    }
+
+    void WindowPress(object sender, MouseButtonEventArgs e)
+    {
+        buttonPress = null;
+        if (e.LeftButton != MouseButtonState.Pressed || !CanDragFrom(e.OriginalSource as DependencyObject, out bool onButton)) return;
+        if (onButton)
+        {
+            buttonPress = e.GetPosition(this);
+            return;
+        }
+        e.Handled = true;
+        MoveWindow();
+    }
+
+    void WindowDrag(object sender, MouseEventArgs e)
+    {
+        if (buttonPress is not Point start) return;
+        if (e.LeftButton != MouseButtonState.Pressed) { buttonPress = null; return; }
+        var offset = e.GetPosition(this) - start;
+        if (Math.Abs(offset.X) < SystemParameters.MinimumHorizontalDragDistance &&
+            Math.Abs(offset.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+        buttonPress = null;
+        if (Mouse.Captured is not ButtonBase button || !header.IsAncestorOf(button)) return;
+        e.Handled = true;
+        button.ReleaseMouseCapture();
+        MoveWindow();
+    }
+
+    void MoveWindow()
+    {
+        popup.IsOpen = false;
+        if (Mouse.LeftButton != MouseButtonState.Pressed) return;
+        DragMove();
+        try { File.WriteAllText(coords, $"{(int)Left},{(int)Top}"); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Warn(ex); }
+    }
+}

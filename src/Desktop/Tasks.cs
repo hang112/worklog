@@ -16,39 +16,6 @@ namespace Worklog.Desktop;
 
 internal sealed partial class MainWindow
 {
-    void DrawHeader()
-    {
-        editing = false; query = "";
-        var tools = GridOf(23, -1, 25, 25, 25, 25, 27);
-        var mark = Mark("w", "#E7622F", 20);
-        mark.HorizontalAlignment = HorizontalAlignment.Left;
-        mark.Cursor = Cursors.SizeAll; mark.ToolTip = "Worklog · 拖动窗口";
-        Place(tools, 0, mark);
-        var title = Text(view == "all" ? "当前任务" : labels[filters.IndexOf(view)], 13, Ink, true);
-        count = Text("0", 10.5, "#B9BDCA", true);
-        var badge = new Border
-        {
-            Background = B("#35363E"),
-            CornerRadius = new CornerRadius(5),
-            Height = 16,
-            Padding = new Thickness(4, 0, 4, 0),
-            Child = count,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        var filter = Btn(Row(title, Gap(badge, 5, 4), Glyph("down", Muted, 12)), "任务筛选", () => ViewMenu(), height: 28);
-        filter.HorizontalContentAlignment = HorizontalAlignment.Left;
-        Place(tools, 1, filter);
-        var actions = new (string Icon, string Tip, Action Run)[]{
-            ("search","搜索 · Ctrl K",()=>Input(false)),
-            ("notes","便签 · B 新建",()=>Editors.Notes(this,store)),
-            ("logs","工作日志 · L 记录",()=>Editors.Logs(this,store)),
-            ("more","更多",More)
-        };
-        int col = 2;
-        foreach (var (glyph, tip, run) in actions) Place(tools, col++, Btn(Glyph(glyph, "#B3B5C1"), tip, () => ActionSafe(run), 24));
-        Place(tools, 6, Gap(Btn(Mark("plus", "#E96A39", 22), "新建任务 · N", QuickAdd, 23), 3));
-        header.Child = tools;
-    }
     void Keys(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.Escape)
@@ -120,7 +87,7 @@ internal sealed partial class MainWindow
         {
             if (e.Key == Key.Enter) { e.Handled = true; if (adding) ActionSafe(Submit); else if (rows.Children.Count == 1 && rows.Children[0] is FrameworkElement { Tag: string id }) ActionSafe(() => Editors.TaskForm(this, store, id)); }
         };
-        header.Child = new Border
+        headerContent.Child = new Border
         {
             CornerRadius = new CornerRadius(7),
             Padding = new Thickness(5, 0, 2, 0),

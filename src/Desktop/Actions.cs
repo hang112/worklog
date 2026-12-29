@@ -64,7 +64,7 @@ internal sealed partial class MainWindow
             var key = filters[i]; var n = state.Tasks.Count(t => Match(t, key));
             list.Children.Add(Option(labels[i], () => SetView(key), n.ToString(), key == view));
         }
-        ShowPopup((FrameworkElement)((Grid)header.Child).Children[1], list, 144);
+        ShowPopup(filterButton, list, 144);
     }
     void ItemMenu(FrameworkElement anchor, TaskItem t)
     {
@@ -97,7 +97,6 @@ internal sealed partial class MainWindow
             ShowPopup(header, list);
         });
         Add("已完结", () => SetView("done"));
-        Add("窗口置顶", () => Toggle("topmost", c.Topmost), c.Topmost);
         Add("自动记日志", () => Toggle("autoLog", c.AutoLog), c.AutoLog);
         Add("提醒音", () => Toggle("sound", c.Sound), c.Sound);
         Add("额度设置", () => QuotaDialog.Open(this, store));
@@ -246,6 +245,7 @@ internal sealed partial class MainWindow
         if (selected.Count > 2) weekly.Children.Add(Gap(Text("+" + (selected.Count - 2), 10, Muted), 4));
         var scaled = new Viewbox { Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly, Child = weekly };
         var quota = Btn(scaled, string.Join("\n", tips), () => ActionSafe(() => QuotaDialog.Open(this, store)), height: 27);
+        quota.HorizontalAlignment = HorizontalAlignment.Right;
         quota.HorizontalContentAlignment = HorizontalAlignment.Right;
         Place(line, 1, quota);
         footer.Child = line;

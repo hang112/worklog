@@ -74,7 +74,8 @@ internal sealed partial class MainWindow : Window
         hideSignal = new(false, EventResetMode.AutoReset, name + "-hide");
         quitSignal = new(false, EventResetMode.AutoReset, name + "-quit");
         state = source.Snapshot();
-        Title = "Worklog · 当前任务";
+        Title = "Worklog";
+        ShowInTaskbar = false;
         WindowStartupLocation = WindowStartupLocation.Manual;
         WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize;
         Background = Brushes.Transparent; AllowsTransparency = true;
@@ -102,12 +103,8 @@ internal sealed partial class MainWindow : Window
             edge.BorderThickness = top ? new Thickness(0, 0, 0, 1) : new Thickness(0, 1, 0, 0);
             edge.Padding = new Thickness(10, 0, 10, 0); Grid.SetRow(edge, top ? 0 : 2); root.Children.Add(edge);
         }
-        header.MouseLeftButtonDown += (_, ev) =>
-        {
-            if (ev.LeftButton != MouseButtonState.Pressed) return;
-            popup.IsOpen = false; DragMove();
-            try { File.WriteAllText(coords, $"{(int)Left},{(int)Top}"); } catch (IOException) { }
-        };
+        ConfigureTitleBar();
+        scroll.Background = Brushes.Transparent;
         scroll.Content = rows;
         foreach (var el in new FrameworkElement[] { scroll, thumb, notice }) { Grid.SetRow(el, 1); root.Children.Add(el); }
         scroll.ScrollChanged += (_, _) => UpdateScroll();
@@ -159,12 +156,18 @@ internal sealed partial class MainWindow : Window
     }
     public void Reveal()
     {
-        if (!IsVisible) { Show(); Fit(); }
+        if (!IsVisible) { ShowInTaskbar = true; Show(); Fit(); }
         WindowState = WindowState.Normal;
         Activate();
         foreach (Window w in OwnedWindows) if (w.IsVisible) w.Activate();
     }
-    void Conceal() { popup.IsOpen = false; if (IsEnabled) Hide(); }
+    void Conceal()
+    {
+        popup.IsOpen = false;
+        if (!IsEnabled) return;
+        Hide();
+        ShowInTaskbar = false;
+    }
     void Quit()
     {
         if (quitting) return;
@@ -219,7 +222,7 @@ internal sealed partial class MainWindow : Window
     }
     void RenderState()
     {
-        Topmost = state.Config.Topmost;
+        SyncPin();
         Fit(); DrawRows(); DrawFooter();
     }
     void Reload()
