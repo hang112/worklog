@@ -11,6 +11,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using Worklog.Core;
 using Forms = System.Windows.Forms;
@@ -104,6 +105,7 @@ internal sealed partial class MainWindow : Window
             edge.Padding = new Thickness(10, 0, 10, 0); Grid.SetRow(edge, top ? 0 : 2); root.Children.Add(edge);
         }
         ConfigureTitleBar();
+        ConfigureFooter();
         scroll.Background = Brushes.Transparent;
         scroll.Content = rows;
         foreach (var el in new FrameworkElement[] { scroll, thumb, notice }) { Grid.SetRow(el, 1); root.Children.Add(el); }
@@ -252,13 +254,49 @@ internal sealed partial class MainWindow : Window
             if (IsVisible && notice.Visibility != Visibility.Visible) Warn(ex);
         }
     }
-    async void RefreshQuota()
+    async void RefreshQuota(bool manual = false)
     {
-        busyQuota = true; lastQuotaTry = Store.Now;
-        try { await Task.Run(() => store.Execute("quota refresh", null, new())); }
-        catch (WorklogException) { /* The service marks cached values as stale. */ }
-        catch (Exception ex) { if (IsVisible) Warn(ex); }
-        finally { busyQuota = false; }
+        if (busyQuota || state.SelectedAccounts.Count == 0) return;
+        busyQuota = true;
+        lastQuotaTry = Store.Now;
+        refreshButton.IsEnabled = false;
+        var rotation = new RotateTransform();
+        var spinner = Glyph("refresh", Accent, 15);
+        spinner.RenderTransformOrigin = new Point(.5, .5);
+        spinner.RenderTransform = rotation;
+        refreshButton.Content = spinner;
+        rotation.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(0, 360, TimeSpan.FromMilliseconds(850))
+        {
+            RepeatBehavior = RepeatBehavior.Forever
+        });
+        bool success = false;
+        try
+        {
+            // The service persists stale markers even on failure. Show those immediately.
+            try { await Task.Run(() => store.Execute("quota refresh", null, new())); }
+            finally { if (!quitting) Reload(); }
+            success = state.QuotaError == null;
+            if (manual && IsVisible && state.QuotaError is string error) Flash(error);
+        }
+        catch (Exception ex)
+        {
+            if (IsVisible && (manual || ex is not WorklogException)) Warn(ex);
+        }
+        finally
+        {
+            rotation.BeginAnimation(RotateTransform.AngleProperty, null);
+            busyQuota = false;
+            refreshButton.IsEnabled = true;
+            refreshButton.Content = refreshIcon;
+        }
+
+        if (manual && success && IsVisible)
+        {
+            var check = Glyph("check", Green, 15);
+            refreshButton.Content = check;
+            await Task.Delay(1200);
+            if (refreshButton.Content == check) refreshButton.Content = refreshIcon;
+        }
     }
     void Deliver()
     {

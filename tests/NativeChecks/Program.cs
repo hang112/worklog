@@ -1,6 +1,9 @@
 using System.IO;
 using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
 using System.Reflection;
+using System.Text;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
@@ -30,6 +33,7 @@ class Checks
         var home = Directory.CreateTempSubdirectory("worklog-native-checks-");
         Environment.SetEnvironmentVariable("WORKLOG_HOME", home.FullName);
         Environment.SetEnvironmentVariable("WORKLOG_NO_BACKGROUND", "1");
+        Environment.SetEnvironmentVariable("NO_PROXY", "127.0.0.1,localhost");
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         var store = new Store();
         using var evt = new EventWaitHandle(false, EventResetMode.AutoReset);
@@ -158,9 +162,95 @@ class Checks
         Click(All<Button>(header).Single(b => Equals(b.ToolTip, "确定")));
         Pump();
         if (!store.Snapshot().Tasks.Any(t => t.Title == "测试快捷添加")) throw new Exception("Quick add");
+        CheckQuotaRefresh();
         window.Hide();
         Console.WriteLine(home.FullName);
         Invoke("Quit");
-        Console.WriteLine("Native rendering, sizing, drag hit tests, filtering, pin sync, close to tray, restore, inline deadlines and quick add passed.");
+        Console.WriteLine("Native rendering, sizing, drag hit tests, filtering, pin sync, close to tray, restore, inline deadlines, quick add and quota refresh passed.");
+
+        void CheckQuotaRefresh()
+        {
+            var footer = (Border)typeof(MainWindow).GetField("footer", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(window)!;
+            Button? Refresh() => All<Button>(footer).SingleOrDefault(b => AutomationProperties.GetAutomationId(b) == "RefreshQuota");
+            bool Shows(string value) => All<TextBlock>(footer).Any(t => t.Text == value);
+            void Press() => window.Dispatcher.Invoke(() => Click(Refresh()!), DispatcherPriority.Normal);
+
+            using var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            string server = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}";
+            string key = "mock-" + Guid.NewGuid().ToString("N");
+            using var stop = new CancellationTokenSource();
+            var token = stop.Token;
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            int requests = 0;
+            var mockServer = Task.Run(async () =>
+            {
+                while (true)
+                {
+                    using var client = await listener.AcceptTcpClientAsync(token);
+                    using var stream = client.GetStream();
+                    using var reader = new StreamReader(stream);
+                    var request = await reader.ReadLineAsync(token);
+                    bool authorized = false;
+                    while (await reader.ReadLineAsync(token) is { Length: > 0 } line)
+                        authorized |= line.Equals("x-api-key: " + key, StringComparison.OrdinalIgnoreCase);
+                    if (!authorized || request?.StartsWith("GET /api/v1/admin/accounts?") != true)
+                        throw new Exception("Unexpected mock request");
+                    int n = Interlocked.Increment(ref requests);
+                    if (n == 2) await release.Task.WaitAsync(token);
+                    string status = n == 3 ? "429 Too Many Requests" : "200 OK";
+                    int used = n switch { 1 => 12, 2 => 47, _ => 83 };
+                    var extra = new { codex_7d_used_percent = used, codex_7d_reset_at = DateTimeOffset.UtcNow.AddDays(1) };
+                    var items = new[] { new { id = 7, name = "Mock", platform = "openai", extra } };
+                    string body = JsonSerializer.Serialize(new { code = 0, data = new { items, pages = 1 } });
+                    string headers = $"HTTP/1.1 {status}\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {Encoding.UTF8.GetByteCount(body)}\r\n\r\n";
+                    await stream.WriteAsync(Encoding.UTF8.GetBytes(headers + body), token);
+                }
+            });
+            void WaitFor(Func<bool> ready, string reason)
+            {
+                var elapsed = Stopwatch.StartNew();
+                do
+                {
+                    Pump();
+                    if (mockServer.IsFaulted) mockServer.GetAwaiter().GetResult();
+                    if (ready()) return;
+                    Thread.Sleep(10);
+                } while (elapsed.Elapsed < TimeSpan.FromSeconds(7));
+                throw new Exception("Quota refresh: " + reason);
+            }
+            try
+            {
+                store.Execute("config set", "quotaMinutes", new() { ["value"] = "0" });
+                store.Execute("quota connect", null, new() { ["server"] = server, ["key"] = key });
+                store.Execute("quota discover", null, new());
+                Invoke("Tick"); Pump();
+                if (Refresh() is { IsVisible: true }) throw new Exception("Refresh shown without a selection");
+                store.Execute("quota select", "7", new());
+                Invoke("Tick");
+                WaitFor(() => Shows("12%") && Refresh() is { IsVisible: true, IsEnabled: true }, "initial reading");
+                if (window.CanDragFrom(Refresh(), out _)) throw new Exception("Refresh intercepted by drag");
+                Press();
+                WaitFor(() => Volatile.Read(ref requests) == 2 && Refresh() is { IsEnabled: false }, "busy button");
+                Press(); // A second routed click must not start a concurrent request.
+                release.SetResult();
+                WaitFor(() => Shows("47%") && Refresh() is { IsEnabled: true }, "updated reading");
+                if (Volatile.Read(ref requests) != 2) throw new Exception("Duplicate quota request");
+                Press();
+                WaitFor(() => Shows("旧47%") && Refresh() is { IsEnabled: true }, "429 recovery");
+                Press();
+                WaitFor(() => Shows("83%") && Refresh() is { IsEnabled: true }, "retry after 429");
+                if (Volatile.Read(ref requests) != 4) throw new Exception("Unexpected quota request count");
+            }
+            finally
+            {
+                release.TrySetResult();
+                stop.Cancel();
+                try { store.Execute("quota disconnect", null, new() { ["yes"] = "true" }); }
+                finally { QuotaClient.ClearKey(server); }
+                try { mockServer.GetAwaiter().GetResult(); }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            }
+        }
     }
 }

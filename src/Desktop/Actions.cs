@@ -198,6 +198,23 @@ internal sealed partial class MainWindow
         if (a.Platform.Contains("openai", StringComparison.OrdinalIgnoreCase)) return "GPT";
         return a.Name.Length <= 6 ? a.Name : "#" + a.Id;
     }
+    readonly Border footerContent = new();
+    readonly FrameworkElement refreshIcon = Glyph("refresh", "#B7BCC8", 15);
+    Button refreshButton = null!;
+
+    void ConfigureFooter()
+    {
+        // Keep the hit target fixed when timer text or quota percentages change width.
+        var bar = GridOf(-1, 0);
+        bar.ColumnDefinitions[1].Width = GridLength.Auto;
+        Place(bar, 0, footerContent);
+        refreshButton = Btn(refreshIcon, "刷新 7d 额度", () => RefreshQuota(manual: true), 24, 25);
+        AutomationProperties.SetAutomationId(refreshButton, "RefreshQuota");
+        refreshButton.Margin = new Thickness(4, 0, -4, 0);
+        Place(bar, 1, refreshButton);
+        footer.Child = bar;
+    }
+
     void DrawFooter()
     {
         var line = GridOf(105, -1);
@@ -248,7 +265,8 @@ internal sealed partial class MainWindow
         quota.HorizontalAlignment = HorizontalAlignment.Right;
         quota.HorizontalContentAlignment = HorizontalAlignment.Right;
         Place(line, 1, quota);
-        footer.Child = line;
+        refreshButton.Visibility = selected.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        footerContent.Child = line;
     }
     void UpdateClock()
     {
