@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
@@ -69,8 +68,17 @@ internal sealed partial class MainWindow
     void ItemMenu(FrameworkElement anchor, TaskItem t)
     {
         var list = new StackPanel();
+        void ChangeStatus(string status)
+        {
+            if (status == t.Status) return;
+            if (status != "done") { Patch(t, "status", status); return; }
+            var saved = (TaskItem)store.Execute("task done", t.Id, new(), ifVersion: t.Version);
+            Flash("任务已完结", () => store.Execute("task reopen", saved.Id, new(), ifVersion: saved.Version));
+        }
+        if (t.Status == "done")
+            list.Children.Add(Option("重新打开", () => store.Execute("task reopen", t.Id, new(), ifVersion: t.Version)));
         foreach (var (key, title) in Store.StatusNames)
-            list.Children.Add(Option(title, () => Patch(t, "status", key), active: key == t.Status));
+            list.Children.Add(Option(title, () => ChangeStatus(key), active: key == t.Status));
         list.Children.Add(new Border { Background = B("#404249"), Height = 1, Margin = new Thickness(3, 4, 3, 4) });
         list.Children.Add(Option("记进展", () => Editors.LogForm(this, store, taskId: t.Id)));
         list.Children.Add(Option("设提醒", () => Editors.TimerForm(this, store, t.Id)));
@@ -157,44 +165,6 @@ internal sealed partial class MainWindow
         content.Children.Add(Btn(Text("保存", 12, Accent), "保存进度", () => Commit((int)meter.Value)));
         ShowPopup(anchor, content, 232);
     }
-    void Deadline(FrameworkElement anchor, TaskItem t)
-    {
-        var panel = new StackPanel { Margin = new Thickness(3) };
-        var box = new TextBox
-        {
-            Text = t.Due.Replace('T', ' '),
-            Foreground = B(Ink),
-            Background = B(Hover),
-            CaretBrush = B(Ink),
-            BorderBrush = B("#464853"),
-            Padding = new Thickness(6),
-            FontSize = 12
-        };
-        AutomationProperties.SetName(box, "截止时间 YYYY-MM-DD HH:mm");
-        panel.Children.Add(box);
-        var buttons = new UniformGrid { Rows = 1, Margin = new Thickness(0, 6, 0, 0) };
-        void Commit(string date)
-        {
-            try
-            {
-                Patch(t, "due", date.Trim().Replace(' ', 'T')); popup.IsOpen = false; Reload();
-            }
-            catch (WorklogException e) { box.BorderBrush = B(Red); box.Focus(); box.SelectAll(); Flash(e.Message); }
-        }
-        void Day(int delta)
-        {
-            var hour = DateTime.TryParse(box.Text, out var date) ? date.ToString("HH:mm") : "18:00";
-            box.Text = DateTime.Today.AddDays(delta).ToString("yyyy-MM-dd ") + hour;
-        }
-        buttons.Children.Add(Btn(Text("今天"), "今天", () => Day(0)));
-        buttons.Children.Add(Btn(Text("明天"), "明天", () => Day(1)));
-        buttons.Children.Add(Btn(Text("清除", 12, Muted), "清除", () => Commit("")));
-        buttons.Children.Add(Btn(Text("保存", 12, Accent), "保存", () => Commit(box.Text)));
-        box.PreviewKeyDown += (_, e) => { if (e.Key == Key.Enter) Commit(box.Text); };
-        panel.Children.Add(buttons); ShowPopup(anchor, panel, 228);
-        box.Focus(); box.SelectAll();
-    }
-
     static string? AccountBrand(QuotaAccount account)
     {
         if (account.Platform.Contains("anthropic", StringComparison.OrdinalIgnoreCase)) return "Claude";

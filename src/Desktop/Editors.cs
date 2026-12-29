@@ -63,7 +63,6 @@ internal static partial class Editors
             template.Triggers.Add(trigger);
         }
         Feedback(UIElement.IsMouseOverProperty, "#45FFFFFF", "#16FFFFFF");
-        Feedback(UIElement.IsKeyboardFocusedProperty, "#FFFFCCB7");
         Feedback(ButtonBase.IsPressedProperty, "#FFFFA17D", "#39000000");
         var disabled = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
         disabled.Setters.Add(new Setter(UIElement.OpacityProperty, 0d, "Feedback"));
@@ -81,7 +80,7 @@ internal static partial class Editors
             MinHeight = 27,
             Padding = new Thickness(8, 3, 8, 3),
             Template = ButtonTemplate,
-            FocusVisualStyle = null,
+            FocusVisualStyle = Ui.KeyboardFocus,
             HorizontalContentAlignment = HorizontalAlignment.Center,
             FontSize = 12,
             Cursor = Cursors.Hand,

@@ -42,6 +42,10 @@ internal sealed partial class MainWindow
         Place(bar, 3, close);
         header.Child = bar;
 
+        // The window itself redirects focus to the previous control.
+        // Use a neutral focus target for blank clicks without adding a Tab stop.
+        root.Focusable = true;
+        KeyboardNavigation.SetIsTabStop(root, false);
         root.PreviewMouseLeftButtonDown += WindowPress;
         root.PreviewMouseMove += WindowDrag;
         root.PreviewMouseLeftButtonUp += (_, _) => buttonPress = null;
@@ -130,12 +134,13 @@ internal sealed partial class MainWindow
     void WindowPress(object sender, MouseButtonEventArgs e)
     {
         buttonPress = null;
-        if (e.LeftButton != MouseButtonState.Pressed || !CanDragFrom(e.OriginalSource as DependencyObject, out bool onButton)) return;
+        if (!CanDragFrom(e.OriginalSource as DependencyObject, out bool onButton)) return;
         if (onButton)
         {
             buttonPress = e.GetPosition(this);
             return;
         }
+        if (Keyboard.FocusedElement is ButtonBase) root.Focus();
         e.Handled = true;
         MoveWindow();
     }

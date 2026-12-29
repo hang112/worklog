@@ -9,6 +9,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Automation;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Threading;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -106,18 +107,54 @@ class Checks
             throw new Exception("Quota icons or order incorrect");
         var rows = (StackPanel)typeof(MainWindow).GetField("rows", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(window)!;
         if (All<FrameworkElement>(root).Any(element => element.ToolTip != null)) throw new Exception("Unexpected tooltip");
+        static Button TitleButton(Grid row) => row.Children.OfType<Button>()
+            .Single(b => Grid.GetColumn(b) == 1 && b.Content is TextBlock);
+        static void CheckRow(Grid row, string status)
+        {
+            var cells = row.Children.Cast<UIElement>().ToArray();
+            if (row.ColumnDefinitions.Count != 4 || cells.Any(c => Grid.GetColumn(c) >= 4))
+                throw new Exception("Unexpected task columns");
+            var icon = cells.Single(c => Grid.GetColumn(c) == 0);
+            if (icon.IsHitTestVisible || icon.Focusable || All<ButtonBase>(icon).Any()) throw new Exception("Status icon must be read-only");
+            if (AutomationProperties.GetItemStatus(TitleButton(row)) != Store.StatusNames[status])
+                throw new Exception("Missing accessible status on task title");
+            foreach (var (column, name) in new[] { (2, "优先级"), (3, "修改进度") })
+                if (!cells.OfType<Button>().Any(b => Grid.GetColumn(b) == column && AutomationProperties.GetName(b) == name))
+                    throw new Exception("Missing inline control: " + name);
+        }
+        var first = (Grid)rows.Children[0];
+        string firstId = (string)first.Tag;
+        var original = store.Snapshot().Tasks.Single(t => t.Id == firstId);
+        CheckRow(first, original.Status);
+
+        // Before Show(), transforms settle immediately. The source follows the pointer even
+        // within one destination slot, and only the crossed rows should move out of its way.
+        double Offset(int i) => rows.Children[i].RenderTransform?.Value.OffsetY ?? 0;
+        void AssertRestingRows()
+        {
+            if (Enumerable.Range(0, rows.Children.Count).Any(i => Math.Abs(Offset(i)) > .1))
+                throw new Exception("Cancelled drag left a displaced row");
+        }
+        var orderBeforeDrag = RowIds();
+        long revisionBeforeDrag = store.ReadRevision();
         Invoke("PrepareTaskDrag", rows.Children[2], new Point(90, 80));
         Invoke("StartTaskDrag");
-        Invoke("AimTaskDrag", new Point(90, 16));
+        Invoke("AimTaskDrag", new Point(90, 28));
+        if (Math.Abs(Offset(2) + 52) > .1) throw new Exception("Source did not follow the pointer");
+        Invoke("AimTaskDrag", new Point(90, 24));
+        if (Math.Abs(Offset(2) + 56) > .1 || Math.Abs(Offset(0) - 32) > .1 ||
+            Math.Abs(Offset(1) - 32) > .1 || Math.Abs(Offset(3)) > .1)
+            throw new Exception("Incorrect upward drag offsets");
         Render("drag", 432);
+        Invoke("AimTaskDrag", new Point(90, 151));
+        if (Math.Abs(Offset(2) - 71) > .1 || Math.Abs(Offset(3) + 32) > .1 ||
+            Math.Abs(Offset(4) + 32) > .1 || Math.Abs(Offset(1)) > .1)
+            throw new Exception("Incorrect offsets after reversing direction");
+        Render("drag-down", 432);
         Invoke("EndTaskDrag", false);
-        var first = (Grid)rows.Children[0];
-        first.Children.OfType<Button>().First().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        if (!Run("task", "show", "T001").Contains("\"status\":\"done\"")) throw new Exception("GUI -> CLI");
-        Render("completed", 400);
-        Run("task", "reopen", "T001");
-        Run("batch", "--input", file);
-        Render("overflow", 560);
+        AssertRestingRows();
+        if (!orderBeforeDrag.SequenceEqual(RowIds()) || store.ReadRevision() != revisionBeforeDrag)
+            throw new Exception("Preview changed the task order");
         // Drive the actual WPF controls. No Windows input injection or external accounts.
         void Pump() => window.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
         static void Click(Button b) => b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -135,19 +172,96 @@ class Checks
         string[] RowIds() => rows.Children.Cast<Grid>().Select(t => (string)t.Tag).ToArray();
         string[] CliIds() => JsonDocument.Parse(Run("task", "list")).RootElement.GetProperty("data")
             .EnumerateArray().Select(t => t.GetProperty("id").GetString()!).ToArray();
+        Grid TaskRow(string taskId) => rows.Children.OfType<Grid>().Single(r => Equals(r.Tag, taskId));
+        void Choose(string option)
+        {
+            Pump();
+            if (!popup.IsOpen) throw new Exception("No menu for " + option);
+            Click(All<Button>(popup.Child).Single(b => AutomationProperties.GetName(b) == option));
+            Pump();
+        }
+        void Filter(string label)
+        {
+            Click(All<Button>(header).Single(b => AutomationProperties.GetName(b) == "任务筛选"));
+            Choose(label);
+        }
+        void ContextAction(Grid row, string action)
+        {
+            row.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Right)
+            {
+                RoutedEvent = UIElement.PreviewMouseRightButtonUpEvent
+            });
+            Choose(action);
+        }
+        void CheckDialogFocus(Button opener, string title)
+        {
+            if (!opener.Focus() || opener.FocusVisualStyle == null) throw new Exception("Button lost keyboard navigation");
+            string? opened = null;
+            window.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+            {
+                var dialog = window.OwnedWindows.Cast<Window>().Single();
+                opened = dialog.Title;
+                if (title.StartsWith("任务详情") && !All<TextBox>(dialog).Any(b =>
+                    AutomationProperties.GetName(b) == "截止时间" && b.Text == original.Due.Replace('T', ' ')))
+                    throw new Exception("Deadline missing from task details");
+                dialog.Close();
+            }));
+            Click(opener);
+            Pump();
+            if (opened != title) throw new Exception("Wrong dialog for " + title);
+            // WPF can restore keyboard focus to the opener. Its base fill should
+            // be unchanged, and a blank press must release the button focus.
+            if (!opener.Focus()) throw new Exception("Could not restore focus for " + title);
+            var surface = (Border)opener.Template.FindName("ButtonSurface", opener);
+            if (surface.Background != (opener.IsMouseOver ? Ui.B(Ui.Hover) : opener.Background))
+                throw new Exception("Lingering selection after " + title);
+            var blank = (ScrollViewer)rows.Parent;
+            var press = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+            {
+                RoutedEvent = Mouse.PreviewMouseDownEvent
+            };
+            blank.RaiseEvent(press);
+            if (opener.IsKeyboardFocused) throw new Exception("Blank press left focus on " + title);
+        }
+        window.Activate(); Pump();
+        CheckDialogFocus(TitleButton(TaskRow(firstId)), "任务详情 · " + firstId);
+        CheckDialogFocus(All<Button>(root).Single(b => AutomationProperties.GetName(b).StartsWith("Sub2API · 7d")), "Sub2API · 7d 额度");
+        ContextAction(TaskRow(firstId), "已完结");
+        if (RowIds().Contains(firstId) || !Run("task", "show", firstId).Contains("\"status\":\"done\""))
+            throw new Exception("Context menu failed to complete task");
+        Render("completed", 400);
+        Filter("已完结");
+        CheckRow(TaskRow(firstId), "done");
+        ContextAction(TaskRow(firstId), "重新打开");
+        var reopened = store.Snapshot().Tasks.Single(t => t.Id == firstId);
+        if (reopened.Status != original.Status || reopened.Progress != original.Progress || reopened.Due != original.Due)
+            throw new Exception("Reopen lost status, progress or deadline");
+        Filter("全部任务");
+        CheckRow(TaskRow(firstId), original.Status);
+        Run("batch", "--input", file);
+        Render("overflow", 560);
+        Pump();
         void Drag(int from, int to, bool commit = true)
         {
             var row = (Grid)rows.Children[from];
             var start = new Point(90, from * 32 + 16);
-            var button = row.Children.OfType<Button>().First(b => Grid.GetColumn(b) == 1);
+            var button = TitleButton(row);
             if (!button.CaptureMouse()) throw new Exception("Could not capture task title");
             Invoke("PrepareTaskDrag", row, start);
             Invoke("ContinueTaskDrag", new Point(90, start.Y + 1));
             if (!button.IsMouseCaptured) throw new Exception("Tiny movement intercepted click");
             Invoke("ContinueTaskDrag", new Point(90, to * 32 + 16));
             if (button.IsMouseCaptured) throw new Exception("Drag failed to cancel click");
-            Invoke("EndTaskDrag", commit);
+            if (commit) Invoke("EndTaskDrag", true);
+            else
+            {
+                var escape = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window)!,
+                    Environment.TickCount, Key.Escape) { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+                window.RaiseEvent(escape);
+                if (!escape.Handled || !window.IsVisible) throw new Exception("Esc did not cancel drag");
+            }
             Pump();
+            AssertRestingRows();
         }
         var initial = RowIds();
         var previousRevision = store.ReadRevision();
@@ -162,11 +276,7 @@ class Checks
         Drag(3, 0);
         if (!initial.SequenceEqual(RowIds()) || !initial.SequenceEqual(CliIds()))
             throw new Exception("Upward drag or CLI mismatch");
-        Click(All<Button>(header).Single(b => Equals(AutomationProperties.GetName(b), "任务筛选")));
-        Pump();
-        if (!popup.IsOpen) throw new Exception("No filter menu");
-        Click(All<Button>(popup.Child).Single(b => Equals(AutomationProperties.GetName(b), "持续跟踪")));
-        Pump();
+        Filter("持续跟踪");
         if (rows.Children.Count != 4) throw new Exception("Status filter");
         var filtered = RowIds();
         Drag(2, 0);
@@ -176,21 +286,21 @@ class Checks
         expected[Array.IndexOf(initial, filtered[2])] = filtered[1];
         if (!CliIds().SequenceEqual(expected)) throw new Exception("Filtered reorder changed hidden slots");
         if (All<FrameworkElement>(root).Any(element => element.ToolTip != null)) throw new Exception("Tooltip after drag");
-        Click(All<Button>(header).Single(b => Equals(AutomationProperties.GetName(b), "任务筛选")));
-        Pump();
-        Click(All<Button>(popup.Child).Single(b => Equals(AutomationProperties.GetName(b), "全部任务")));
-        Pump();
+        Filter("全部任务");
         var line = (Grid)rows.Children[0];
         var id = (string)line.Tag;
-        Click(line.Children.OfType<Button>().Single(b => Grid.GetColumn(b) == 4));
+        var previous = store.Snapshot().Tasks.Single(t => t.Id == id);
+        var priority = previous.Priority == "P0" ? "P2" : "P0";
+        Click(line.Children.OfType<Button>().Single(b => Grid.GetColumn(b) == 2));
+        Choose(priority);
+        Click(TaskRow(id).Children.OfType<Button>().Single(b => Grid.GetColumn(b) == 3));
         Pump();
-        if (!popup.IsOpen) throw new Exception("No deadline menu");
-        if (All<FrameworkElement>(popup.Child).Any(element => element.ToolTip != null)) throw new Exception("Deadline tooltip");
-        var date = All<TextBox>(popup.Child).Single();
-        date.Text = "2028-01-02 13:45";
-        Click(All<Button>(popup.Child).Single(b => Equals(AutomationProperties.GetName(b), "保存")));
-        Pump();
-        if (!Run("task", "show", id).Contains("2028-01-02T13:45")) throw new Exception("Inline deadline");
+        if (!popup.IsOpen) throw new Exception("No progress menu");
+        All<Slider>(popup.Child).Single().Value = 47;
+        Choose("保存进度");
+        var edited = store.Snapshot().Tasks.Single(t => t.Id == id);
+        if (edited.Priority != priority || edited.Progress != 47 || edited.Due != previous.Due)
+            throw new Exception("Inline priority or progress failed, or changed the deadline");
         Click(All<Button>(header).Single(b => Equals(AutomationProperties.GetName(b), "新建任务 · N")));
         Pump();
         var input = All<TextBox>(header).Single();
@@ -216,7 +326,7 @@ class Checks
         window.Hide();
         Console.WriteLine(home.FullName);
         Invoke("Quit");
-        Console.WriteLine("Native rendering, sizing, no tooltips, drag capture, cancellation, filtered reorder, pin sync, close to tray, restore, inline deadlines, quick add and quota refresh passed.");
+        Console.WriteLine("Native rendering, dialog focus and blank presses, four-column tasks, context completion/reopen, live drag offsets, Esc, filtered reorder, pin sync, tray, inline priority/progress, quick add and quota refresh passed.");
 
         void CheckQuotaRefresh()
         {

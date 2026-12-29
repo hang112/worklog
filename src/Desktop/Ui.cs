@@ -88,6 +88,20 @@ internal static class Ui
         };
         return Pill(level, f, b);
     }
+    // WPF shows a focus visual on keyboard navigation only. A modal window
+    // can restore keyboard focus to its opener even after a mouse click.
+    public static readonly Style KeyboardFocus = BuildKeyboardFocus();
+    private static Style BuildKeyboardFocus()
+    {
+        var ring = new FrameworkElementFactory(typeof(Border));
+        ring.SetValue(Border.BorderBrushProperty, B("#FFCCB7"));
+        ring.SetValue(Border.BorderThicknessProperty, new Thickness(1));
+        ring.SetValue(Border.CornerRadiusProperty, new CornerRadius(5));
+        ring.SetValue(UIElement.IsHitTestVisibleProperty, false);
+        var style = new Style(typeof(Control));
+        style.Setters.Add(new Setter(Control.TemplateProperty, new ControlTemplate(typeof(Control)) { VisualTree = ring }));
+        return style;
+    }
     private static ControlTemplate BuildButton()
     {
         var root = new FrameworkElementFactory(typeof(Border), "ButtonSurface");
@@ -101,7 +115,6 @@ internal static class Ui
         var template = new ControlTemplate(typeof(Button)) { VisualTree = root };
         foreach (var (property, shade) in new[] {
             (UIElement.IsMouseOverProperty, Hover),
-            (UIElement.IsKeyboardFocusedProperty, "#393A44"),
             (ButtonBase.IsPressedProperty, "#554038")
         })
         {
@@ -122,6 +135,7 @@ internal static class Ui
             Cursor = Cursors.Hand,
             Background = Brushes.Transparent,
             Template = ButtonSkin,
+            FocusVisualStyle = KeyboardFocus,
             Height = height,
             HorizontalContentAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,

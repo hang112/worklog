@@ -4,6 +4,8 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Media.Effects;
 using System.Windows.Threading;
 using static Worklog.Desktop.Ui;
 
@@ -12,22 +14,24 @@ namespace Worklog.Desktop;
 internal sealed partial class MainWindow
 {
     const int TaskRowHeight = 32;
-    readonly DispatcherTimer dragScroll = new() { Interval = TimeSpan.FromMilliseconds(65) };
-    readonly Border insertLine = new()
+    readonly DispatcherTimer dragScroll = new() { Interval = TimeSpan.FromMilliseconds(20) };
+    readonly Border dragSurface = new()
     {
-        Height = 2, Background = B(Accent), CornerRadius = new CornerRadius(1),
+        Background = B("#343740"), BorderBrush = B("#555966"), BorderThickness = new Thickness(1),
+        CornerRadius = new CornerRadius(6), Margin = new Thickness(-3, 0, -3, 0),
+        Effect = new DropShadowEffect { BlurRadius = 8, ShadowDepth = 2, Direction = 270, Opacity = .35 },
         IsHitTestVisible = false
     };
     Grid? pendingRow;
     Point rowPress;
+    double grabOffset;
     bool draggingTask;
     long dragRevision;
     int dragFrom, dragTo = -1;
 
     void ConfigureTaskDrag()
     {
-        Grid.SetColumnSpan(insertLine, 5);
-        Panel.SetZIndex(insertLine, 1);
+        Panel.SetZIndex(dragSurface, -1);
         scroll.PreviewMouseMove += (_, e) =>
         {
             if (pendingRow == null) return;
@@ -53,17 +57,16 @@ internal sealed partial class MainWindow
             e.Handled = true;
         };
         Deactivated += (_, _) => EndTaskDrag(false);
+        scroll.ScrollChanged += (_, e) =>
+        {
+            if (draggingTask && e.VerticalChange != 0) AimTaskDrag(Mouse.GetPosition(scroll));
+        };
         dragScroll.Tick += (_, _) =>
         {
-            var point = Mouse.GetPosition(scroll);
             if (Mouse.LeftButton != MouseButtonState.Pressed) { EndTaskDrag(false); return; }
-            int direction = ScrollDirection(point);
-            if (direction != 0)
-            {
-                scroll.ScrollToVerticalOffset(scroll.VerticalOffset + direction * TaskRowHeight / 2);
-                scroll.UpdateLayout();
-            }
-            AimTaskDrag(point);
+            int direction = ScrollDirection(Mouse.GetPosition(scroll));
+            if (direction == 0) dragScroll.Stop();
+            else scroll.ScrollToVerticalOffset(scroll.VerticalOffset + direction * 5);
         };
     }
 
@@ -72,6 +75,8 @@ internal sealed partial class MainWindow
         if (rows.Children.Count < 2 || draggingTask) return;
         pendingRow = line;
         rowPress = point;
+        dragFrom = rows.Children.IndexOf(line);
+        grabOffset = point.Y + scroll.VerticalOffset - dragFrom * TaskRowHeight;
         dragRevision = state.Revision;
     }
 
@@ -100,15 +105,20 @@ internal sealed partial class MainWindow
     void StartTaskDrag()
     {
         draggingTask = true;
-        dragFrom = rows.Children.IndexOf(pendingRow!);
+        dragTo = dragFrom;
+        rows.IsHitTestVisible = false;
         scroll.Cursor = Cursors.SizeNS;
         scroll.ForceCursor = true;
-        pendingRow!.Background = B("#49322B");
+        var row = pendingRow!;
+        Panel.SetZIndex(row, 1);
+        Grid.SetColumnSpan(dragSurface, row.ColumnDefinitions.Count);
+        row.Children.Add(dragSurface);
+        row.RenderTransform = new TranslateTransform();
     }
 
     int ScrollDirection(Point point)
     {
-        if (point.X < 0 || point.X > scroll.ActualWidth) return 0;
+        if (!new Rect(scroll.RenderSize).Contains(point)) return 0;
         if (point.Y < 18 && scroll.VerticalOffset > 0) return -1;
         if (point.Y > scroll.ActualHeight - 18 && scroll.VerticalOffset < scroll.ScrollableHeight) return 1;
         return 0;
@@ -117,24 +127,57 @@ internal sealed partial class MainWindow
     void AimTaskDrag(Point point)
     {
         dragScroll.IsEnabled = ScrollDirection(point) != 0;
-        int target = new Rect(scroll.RenderSize).Contains(point)
-            ? Math.Min(rows.Children.Count - 1, (int)((scroll.VerticalOffset + point.Y) / TaskRowHeight))
-            : -1;
+        bool inside = new Rect(scroll.RenderSize).Contains(point);
+        scroll.Cursor = inside ? Cursors.SizeNS : Cursors.No;
+        dragSurface.Visibility = inside ? Visibility.Visible : Visibility.Hidden;
+
+        // Keep the original grab point under the pointer and the entire row in view.
+        double origin = dragFrom * TaskRowHeight;
+        double last = Math.Min(rows.Children.Count * TaskRowHeight, scroll.VerticalOffset + scroll.ActualHeight);
+        double top = inside ? Math.Clamp(scroll.VerticalOffset + point.Y - grabOffset,
+            scroll.VerticalOffset, Math.Max(scroll.VerticalOffset, last - TaskRowHeight)) : origin;
+        ((TranslateTransform)pendingRow!.RenderTransform).Y = top - origin;
+
+        // Only the rows crossed since the last midpoint move. The underlying
+        // collection stays in its original order until the drop is committed.
+        int target = inside ? (int)((top + TaskRowHeight / 2.0) / TaskRowHeight) : -1;
         if (target == dragTo) return;
-        if (insertLine.Parent is Grid previous) previous.Children.Remove(insertLine);
+        int previous = dragTo < 0 ? dragFrom : dragTo;
+        int next = target < 0 ? dragFrom : target;
         dragTo = target;
-        if (target < 0 || target == dragFrom) return;
-        insertLine.VerticalAlignment = target < dragFrom ? VerticalAlignment.Top : VerticalAlignment.Bottom;
-        ((Grid)rows.Children[target]).Children.Add(insertLine);
+        for (int i = Math.Min(previous, next); i <= Math.Max(previous, next); i++)
+        {
+            if (i == dragFrom) continue;
+            int shift = i < dragFrom && i >= next ? 1 : i > dragFrom && i <= next ? -1 : 0;
+            SlideRow((Grid)rows.Children[i], shift * TaskRowHeight);
+        }
+    }
+
+    static void SlideRow(Grid row, int offset)
+    {
+        if (row.RenderTransform is not TranslateTransform move)
+            row.RenderTransform = move = new TranslateTransform();
+        if ((double)move.GetAnimationBaseValue(TranslateTransform.YProperty) == offset) return;
+        double from = move.Y;
+        move.BeginAnimation(TranslateTransform.YProperty, null);
+        move.Y = offset;
+        if (!row.IsLoaded || !SystemParameters.ClientAreaAnimation) return;
+        move.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(from, offset, TimeSpan.FromMilliseconds(115))
+        {
+            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut },
+            FillBehavior = FillBehavior.Stop
+        });
     }
 
     void EndTaskDrag(bool commit)
     {
+        var row = pendingRow;
         pendingRow = null;
         if (!draggingTask) return;
         draggingTask = false;
         dragScroll.Stop();
-        if (insertLine.Parent is Grid previous) previous.Children.Remove(insertLine);
+        row!.Children.Remove(dragSurface);
+        rows.IsHitTestVisible = true;
         scroll.ForceCursor = false;
         scroll.ClearValue(CursorProperty);
         if (scroll.IsMouseCaptured) scroll.ReleaseMouseCapture();

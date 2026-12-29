@@ -5,7 +5,6 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -130,25 +129,21 @@ internal sealed partial class MainWindow
     }
     FrameworkElement MakeRow(TaskItem t)
     {
-        var line = GridOf(22, -1, 29, 39, 45);
+        var line = GridOf(22, -1, 32, 40);
         line.Height = TaskRowHeight; line.Margin = new Thickness(9, 0, 9, 0); line.Tag = t.Id;
         line.Background = Brushes.Transparent;
         var divider = new Border { Background = B("#292B30"), Height = 1, VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false };
-        Grid.SetColumnSpan(divider, 4); Place(line, 1, divider);
+        Grid.SetColumnSpan(divider, 3); Panel.SetZIndex(divider, -1); Place(line, 1, divider);
         string tone = Tone(t.Status);
         bool done = t.Status == "done";
-        var st = Btn(Glyph(t.Status, tone, 14), Store.StatusNames[t.Status] + " · " + (done ? "重新打开" : "完结"), () => ActionSafe(() =>
-        {
-            var saved = (TaskItem)store.Execute(done ? "task reopen" : "task done", t.Id, new(), ifVersion: t.Version);
-            if (!done) Flash("任务已完结", () => store.Execute("task reopen", saved.Id, new(), ifVersion: saved.Version));
-        }), 18, 23);
-        st.HorizontalAlignment = HorizontalAlignment.Left;
-        st.MouseEnter += (_, _) => st.Content = Glyph("check", Accent, 15);
-        st.MouseLeave += (_, _) => st.Content = Glyph(t.Status, tone, 14);
-        Place(line, 0, st);
+        var status = Glyph(t.Status, tone, 14);
+        status.IsHitTestVisible = false;
+        status.HorizontalAlignment = HorizontalAlignment.Left;
+        Place(line, 0, Gap(status, 2));
         var name = Text(t.Title, 12.5, done ? Muted : "#E1E3E8");
         if (done) name.TextDecorations = TextDecorations.Strikethrough;
         var label = Btn(name, t.Title + (!string.IsNullOrWhiteSpace(t.Description) ? "\n" + t.Description : ""), () => ActionSafe(() => Editors.TaskForm(this, store, t.Id)), height: 28);
+        AutomationProperties.SetItemStatus(label, Store.StatusNames[t.Status]);
         label.HorizontalContentAlignment = HorizontalAlignment.Stretch; label.Padding = new Thickness(0, 0, 3, 0);
         Place(line, 1, label);
         Place(line, 2, Btn(PriorityPill(t.Priority), "优先级", () => Choice(line, ["P0", "P1", "P2", "P3"], t.Priority, k => Patch(t, "priority", k)), 28, 27));
@@ -163,20 +158,11 @@ internal sealed partial class MainWindow
         };
         var progress = new StackPanel { Children = { number, Gap(meter, t: 2) } };
         Place(line, 3, Btn(progress, "修改进度", () => Progress(line, t), 36, 27));
-        DateTime? deadline = done ? DateTimeOffset.FromUnixTimeMilliseconds(t.CompletedAt).LocalDateTime :
-            t.Due == "" ? null : DateTime.ParseExact(t.Due, "yyyy-MM-dd'T'HH:mm", CultureInfo.InvariantCulture);
-        var date = deadline?.Date;
-        string when = deadline == null ? "—" : date == DateTime.Today ? deadline.Value.ToString("HH:mm") :
-            date == DateTime.Today.AddDays(-1) ? "昨天" : date == DateTime.Today.AddDays(1) ? "明天" : deadline.Value.ToString("MM/dd", CultureInfo.InvariantCulture);
-        string color = done ? Muted : deadline < DateTime.Now ? Red : date == DateTime.Today ? "#FF9A70" : Muted;
-        var due = Btn(Text(when, 11.5, color), (done ? "完结时间" : "截止时间") + " · " + (deadline?.ToString("yyyy-MM-dd HH:mm") ?? "未设置"),
-            () => { if (done) ActionSafe(() => Editors.TaskForm(this, store, t.Id)); else Deadline(line, t); }, 44, 25);
-        due.HorizontalContentAlignment = HorizontalAlignment.Right; due.Padding = new Thickness(0, 0, 1, 0); Place(line, 4, due);
         var more = Btn(Glyph("more", Muted, 13), "任务操作", () => ItemMenu(line, t), 18, 21);
         more.HorizontalAlignment = HorizontalAlignment.Right; more.Visibility = Visibility.Collapsed; Place(line, 1, more);
         void Hover(bool on)
         {
-            if (draggingTask) return;
+            on &= !draggingTask;
             line.Background = on ? B("#25262B") : Brushes.Transparent;
             label.Margin = on ? new Thickness(0, 0, 19, 0) : new Thickness();
             more.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
