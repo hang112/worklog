@@ -13,6 +13,7 @@ public sealed partial class Store
             var v = Need(a.GetValueOrDefault("value"), "value");
             switch (key)
             {
+                case "taskSort": SetTaskSort(s, v); break;
                 case "priority": c.Priority = Priority(v); break;
                 case "autoLog": c.AutoLog = Bool(v); break;
                 case "sound": c.Sound = Bool(v); break;
@@ -98,6 +99,7 @@ public sealed partial class Store
                 throw Invalid("不支持的备份格式");
             s.Revision = previous.Revision;
             Priority(s.Config.Priority);
+            ValidateSort(s.Config.TaskSort);
             if (s.Config.QuotaMinutes != 0 && s.Config.QuotaMinutes is < 5 or > 1440) throw Invalid("额度轮询间隔无效");
             // Imports must not silently change the trusted origin or activate external services.
             bool same = !string.IsNullOrEmpty(previous.Config.QuotaServer) && previous.Config.QuotaServer == s.Config.QuotaServer;
@@ -117,6 +119,11 @@ public sealed partial class Store
             s.Timers.RemoveAll(t => t.Demo);
             bool Stamp(long n) => n is >= 0 and <= 253370764799999L;
             var tasks = s.Tasks.Select(t => t.Id).ToHashSet();
+            if (s.TaskOrder == null || s.TaskOrder.Distinct().Count() != s.TaskOrder.Count ||
+                s.TaskOrder.Any(id => !tasks.Contains(id)))
+                throw new WorklogException("INVALID_BACKUP", "备份中的任务排序无效");
+            if (s.TaskOrder.Count > 0 || s.Config.TaskSort == "manual")
+                s.TaskOrder = OrderedTasks(s, "manual").Select(t => t.Id).ToList();
             foreach (var e in Entries(s))
             {
                 var prefix = e switch { TaskItem => "T", Note => "N", TimerItem => "R", _ => "L" };

@@ -70,6 +70,7 @@ public sealed class QuotaWindow
 public sealed class Settings
 {
     public string Priority { get; set; } = "P2";
+    public string TaskSort { get; set; } = "priority";
     public bool AutoLog { get; set; } = true;
     public bool Notify { get; set; } = true;
     public bool Topmost { get; set; }
@@ -82,6 +83,7 @@ public sealed class State
     public int Version { get; set; } = 1;
     public long Revision { get; set; }
     public List<TaskItem> Tasks { get; set; } = [];
+    public List<string> TaskOrder { get; set; } = [];
     public List<Note> Notes { get; set; } = [];
     public List<LogEntry> Logs { get; set; } = [];
     public List<TimerItem> Timers { get; set; } = [];

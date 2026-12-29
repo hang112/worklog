@@ -53,7 +53,7 @@ call(wl, "task update", id=task["id"], progress=50, follow="已补全示例", if
 | 写入参数 | 作用 |
 | --- | --- |
 | `--dry-run` | 按当前数据校验并预览结果，不提交业务变更，也不启动通知进程。预览中的 ID 不能当作已保存记录使用。 |
-| `--if-version N` | 更新已有记录时传该记录的 `version`。新增等操作使用整体 `revision`，通过 `data status` 查询。冲突后重新读取最新数据再决定如何修改。 |
+| `--if-version N` | 修改单条记录时传该记录的 `version`。任务移动、新增、批处理等操作使用 `data status` 的整体 `revision`。可按 `schema` 的 `ifVersionSource` 选择版本来源。冲突后重新读取最新数据再决定如何修改。 |
 | `--request-id 字符串` | 每次逻辑写入生成一个唯一值。重试同一操作时复用该值和相同参数，避免重复新增。用同一标识提交不同内容会返回冲突。 |
 | `--yes` | 显式确认删除记录、导入备份、退出桌面应用或断开额度连接。命令不会等待交互式确认。 |
 
@@ -114,6 +114,30 @@ worklog task reopen T001
 ```
 
 状态为 `todo` 待办、`doing` 进行中、`waiting` 等反馈、`tracking` 持续跟踪、`done` 已完结。列表默认 `active` 返回全部未完结任务，`--status all` 包含已完结。支持 `--project`、`--query` 和 `--due today|overdue|日期`。P0 优先级最高，P3 最低。进度为 0 到 100 的整数，100 自动完结。`--follow` 随任务写入一条跟进日志。
+
+### 手动排任务
+
+```text
+worklog config get taskSort
+worklog config set taskSort manual
+worklog task move T003 --before T001
+worklog task move T002 --after T003
+worklog task list
+worklog task list --sort due
+```
+
+`task move` 的第一个 ID 是要移动的任务。`--before` 和 `--after` 二选一，分别移到目标任务的前面或后面。成功后自动切换到手动排序，返回 `id`、`before`、`after`、`sort` 和 `revision`。移动只改变列表顺序，不修改任务字段或增加工作日志。缺少目标、同时传入两个目标或移动到自身时退出码为 2，记录不存在为 3，跨已完结和未完结两组移动为 4。
+
+排序方式包括 `manual` 手动、`priority` 优先级、`due` 截止时间、`status` 状态、`progress` 进度和 `recent` 最近更新。`config set taskSort` 保存应用排序方式。手动模式下新任务追加到末尾。切换自动排序后，重新选 `manual` 可恢复原顺序。`task list` 默认使用应用排序，`--sort` 只影响本次查询。
+
+AI 移动任务时，可先用 `data status` 读取整体 `revision`，再将它传给 `--if-version`。移动支持 `--dry-run` 和 `--request-id`。批量操作可按下面的格式移动并立即查询结果，版本检查作用于整批。
+
+```json
+[
+  {"command":"task move","id":"T003","before":"T001"},
+  {"command":"task list","sort":"manual"}
+]
+```
 
 ### 日志、便签和定时器
 
@@ -192,4 +216,4 @@ worklog quota show 7
 
 默认使用 `%LOCALAPPDATA%\Worklog\worklog.sqlite3`。使用 `WORKLOG_HOME` 指定单独的数据目录，用 `WORKLOG_NO_BACKGROUND=1` 禁止 CLI 拉起后台提醒。开发测试始终使用独立数据目录。
 
-工程根目录运行 `python tests/cli_smoke.py` 即可在临时目录测试 `dist/worklog.exe`，也可在末尾传入其他构建产物的路径。测试覆盖中文 JSON、并发新增、重试去重、版本冲突、计时和备份恢复，使用 Python 标准库，不访问真实额度服务。
+工程根目录运行 `python tests/cli_smoke.py` 即可在临时目录测试 `dist/worklog.exe`，也可在末尾传入其他构建产物的路径。测试覆盖中文 JSON、并发新增、手动排序、重试去重、版本冲突、计时和备份恢复，使用 Python 标准库，不访问真实额度服务。

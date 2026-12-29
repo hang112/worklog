@@ -111,16 +111,9 @@ internal sealed partial class MainWindow
     {
         bool Filter(TaskItem t) => Match(t, view) && (query == "" ||
             string.Join(' ', t.Title, t.Description, t.Project, t.Id).Contains(query, StringComparison.OrdinalIgnoreCase));
-        var tasks = state.Tasks.Where(Filter);
-        static string Due(TaskItem t) => t.Due.Length > 0 ? t.Due : "9999";
-        var displayed = (view == "done" ? tasks.OrderByDescending(t => t.CompletedAt) : sort switch
-        {
-            "due" => tasks.OrderBy(Due),
-            "status" => tasks.OrderBy(t => t.Status).ThenBy(Due),
-            "progress" => tasks.OrderByDescending(t => t.Progress),
-            "recent" => tasks.OrderByDescending(t => t.UpdatedAt),
-            _ => tasks.OrderBy(t => t.Priority).ThenBy(Due).ThenByDescending(t => t.CreatedAt)
-        }).ToList();
+        if (draggingTask) return;
+        pendingRow = null;
+        var displayed = Store.OrderedTasks(state).Where(Filter).ToList();
         count.Text = displayed.Count.ToString(CultureInfo.InvariantCulture);
         rows.Children.Clear();
         if (displayed.Count == 0)
@@ -138,7 +131,7 @@ internal sealed partial class MainWindow
     FrameworkElement MakeRow(TaskItem t)
     {
         var line = GridOf(22, -1, 29, 39, 45);
-        line.Height = 32; line.Margin = new Thickness(9, 0, 9, 0); line.Tag = t.Id;
+        line.Height = TaskRowHeight; line.Margin = new Thickness(9, 0, 9, 0); line.Tag = t.Id;
         line.Background = Brushes.Transparent;
         var divider = new Border { Background = B("#292B30"), Height = 1, VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false };
         Grid.SetColumnSpan(divider, 4); Place(line, 1, divider);
@@ -181,8 +174,16 @@ internal sealed partial class MainWindow
         due.HorizontalContentAlignment = HorizontalAlignment.Right; due.Padding = new Thickness(0, 0, 1, 0); Place(line, 4, due);
         var more = Btn(Glyph("more", Muted, 13), "任务操作", () => ItemMenu(line, t), 18, 21);
         more.HorizontalAlignment = HorizontalAlignment.Right; more.Visibility = Visibility.Collapsed; Place(line, 1, more);
-        line.MouseEnter += (_, _) => { line.Background = B("#25262B"); label.Margin = new Thickness(0, 0, 19, 0); more.Visibility = Visibility.Visible; };
-        line.MouseLeave += (_, _) => { line.Background = Brushes.Transparent; label.Margin = new Thickness(); more.Visibility = Visibility.Collapsed; };
+        void Hover(bool on)
+        {
+            if (draggingTask) return;
+            line.Background = on ? B("#25262B") : Brushes.Transparent;
+            label.Margin = on ? new Thickness(0, 0, 19, 0) : new Thickness();
+            more.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        }
+        line.MouseEnter += (_, _) => Hover(true);
+        line.MouseLeave += (_, _) => Hover(false);
+        line.PreviewMouseLeftButtonDown += (_, e) => PrepareTaskDrag(line, e.GetPosition(scroll));
         line.PreviewMouseRightButtonUp += (_, e) => { e.Handled = true; ItemMenu(line, t); };
         return line;
     }

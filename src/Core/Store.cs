@@ -95,6 +95,7 @@ public sealed partial class Store
         {
             Revision = s.Revision,
             Counters = s.Counters,
+            TaskOrder = s.TaskOrder,
             Config = s.Config,
             Accounts = s.Accounts,
             SelectedAccounts = s.SelectedAccounts,
@@ -195,7 +196,7 @@ public sealed partial class Store
         var oldIds = write ? Entries(state).Select(x => x.Id).ToHashSet() : [];
         if (ifVersion != null)
         {
-            long actual = id != null && op[0] is ("task" or "timer" or "log" or "note") ?
+            long actual = command != "task move" && id != null && op[0] is ("task" or "timer" or "log" or "note") ?
                 (Entries(state).FirstOrDefault(x => x.Id == id) ?? throw Missing(id)).Version : state.Revision;
             if (ifVersion != actual) throw new WorklogException("VERSION_CONFLICT", "记录已变更，请重新读取，当前版本 " + actual);
         }

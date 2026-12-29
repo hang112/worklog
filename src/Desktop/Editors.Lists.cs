@@ -86,7 +86,6 @@ internal static partial class Editors
             var b = Btn("", () => Open(entry.Id));
             b.HorizontalContentAlignment = HorizontalAlignment.Stretch;
             b.Content = Label(Summary(text));
-            b.ToolTip = text.Length > 220 ? text[..220] + "…" : text;
             b.Background = PanelBg;
             b.Padding = new Thickness(0);
             AutomationProperties.SetName(b, text);
@@ -95,11 +94,10 @@ internal static partial class Editors
         Button DeleteButton(Entry entry, string text)
         {
             var remove = Btn("×", () => Delete(entry, text), false, Muted);
-            remove.ToolTip = notes ? "删除便签" : "删除日志";
             remove.FontSize = 15;
             remove.VerticalAlignment = VerticalAlignment.Center;
             remove.Padding = new Thickness(6, 0, 6, 0);
-            AutomationProperties.SetName(remove, "删除 " + entry.Id);
+            AutomationProperties.SetName(remove, (notes ? "删除便签 " : "删除日志 ") + entry.Id);
             return remove;
         }
         void ShowNote(Note note)
@@ -125,7 +123,8 @@ internal static partial class Editors
             var pin = Btn(note.Pinned ? "已置顶" : "置顶", () => Edit(() => store.Execute("note update", note.Id,
                 new() { ["pinned"] = note.Pinned ? "false" : "true" }, ifVersion: note.Version)),
                 false, note.Pinned ? Accent : Muted);
-            pin.ToolTip = note.Pinned ? "取消置顶" : "置顶便签";
+            SetSelected(pin, note.Pinned);
+            AutomationProperties.SetName(pin, (note.Pinned ? "取消置顶 " : "置顶便签 ") + name);
             var row = Row(edit, pin, DeleteButton(note, name));
             row.Margin = new Thickness(0, 4, 0, 7);
             list.Children.Add(row);
@@ -139,7 +138,6 @@ internal static partial class Editors
             {
                 var link = Btn("", () => Edit(() => TaskForm(form, store, task.Id)));
                 link.Content = Label(task.Title, Accent, 11.5);
-                link.ToolTip = "查看任务 · " + task.Title;
                 AutomationProperties.SetName(link, "查看任务 " + task.Title);
                 link.Background = PanelBg;
                 link.Padding = new Thickness(0);

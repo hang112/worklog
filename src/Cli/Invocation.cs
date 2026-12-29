@@ -87,7 +87,16 @@ internal sealed class Invocation
         }
     }
 
-    // Validate only the envelope and field names. Core executes every operation in a single transaction.
+    private static void CheckMoveTarget(string? id, string? before, string? after, string prefix = "")
+    {
+        var target = before ?? after;
+        if ((before != null && after != null) || string.IsNullOrWhiteSpace(target))
+            throw new CliError(prefix + "请用 before 或 after 指定一个目标任务 ID");
+        if (target == id)
+            throw new CliError(prefix + "移动目标不能是任务自身");
+    }
+
+    // Validate the command envelope before Core executes the batch in one transaction.
     private void ReadBatch(string path)
     {
         string payload = ReadFile(path);
@@ -123,6 +132,11 @@ internal sealed class Invocation
             }
             if (parameters.Contains("id") && !seen.Contains("id"))
                 throw new CliError($"第 {number} 项缺少 id");
+            if (name == "task move")
+                CheckMoveTarget(item.GetProperty("id").GetString(),
+                    item.TryGetProperty("before", out var before) ? before.GetString() : null,
+                    item.TryGetProperty("after", out var after) ? after.GetString() : null,
+                    $"第 {number} 项，");
             if (name is "timer add" or "timer update" or "timer resume" or "timer snooze") BatchStartsTimers = true;
         }
         Options["payload"] = payload;
@@ -230,6 +244,8 @@ internal sealed class Invocation
             if (string.IsNullOrWhiteSpace(id)) throw new CliError("位置参数不能为空");
             Id = id;
         }
+        if (Name == "task move")
+            CheckMoveTarget(Id, Options.GetValueOrDefault("before"), Options.GetValueOrDefault("after"));
         if (Name == "quota select" && ((Id != null) == Options.ContainsKey("clear")))
             throw new CliError("请指定账号 ID 列表或 --clear，二选一");
         if (Name == "quota connect")

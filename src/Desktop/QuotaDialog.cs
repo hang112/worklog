@@ -49,8 +49,7 @@ internal static partial class Editors
             Height = 31,
             Child = new Grid { Children = { password, keyHint } }
         };
-        password.GotKeyboardFocus += (_, _) => keyFrame.BorderBrush = accent;
-        password.LostKeyboardFocus += (_, _) => keyFrame.BorderBrush = line;
+        FieldFeedback(keyFrame, password);
         var connect = Btn("保存并读取", null, true);
         var discover = Btn("更新列表", null);
         var disconnect = Btn("断开连接", null, color: Danger);
@@ -116,9 +115,10 @@ internal static partial class Editors
                 button.Opacity = button.IsEnabled ? 1 : .48;
         }
 
-        void Render()
+        void Render(int? focusId = null)
         {
             list.Children.Clear();
+            Button? restoreFocus = null;
             filter.Visibility = state.Accounts.Count > 5 ? Visibility.Visible : Visibility.Collapsed;
             string query = filter.IsVisible ? filter.Value : "";
             foreach (var account in state.Accounts)
@@ -133,32 +133,38 @@ internal static partial class Editors
                 var used = value == null ? "—" : $"{value.Used:0.#}%";
                 if (account.Stale) used = value == null ? "无数据" : used + " · 旧";
                 var usage = Label(used, account.Stale ? Danger : muted, 11.5);
-                usage.Margin = new Thickness(8, 0, 0, 0);
-                var item = new DockPanel();
-                DockPanel.SetDock(usage, Dock.Right);
-                item.Children.Add(usage);
-                item.Children.Add(index);
-                item.Children.Add(name);
+                var reset = value?.ResetAt is > 0
+                    ? "重置 " + DateTimeOffset.FromUnixTimeMilliseconds(value.ResetAt).ToLocalTime().ToString("MM-dd HH:mm") : "";
+                var details = new StackPanel();
+                details.Children.Add(Row(name, usage));
+                details.Children.Add(Row(Label($"#{account.Id}  {account.Platform}", muted, 11), Label(reset, Muted, 11)));
+                if (!string.IsNullOrWhiteSpace(account.Error))
+                {
+                    var error = Label(account.Error, Danger, 11);
+                    error.TextWrapping = TextWrapping.Wrap;
+                    details.Children.Add(error);
+                }
+                var item = new DockPanel { Children = { index, details } };
                 var button = Btn("", null);
                 button.Content = item;
                 button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-                button.Background = position == 0 ? Surface : Active;
+                SetSelected(button, position != 0);
                 button.Margin = new Thickness(0, 0, 0, 3);
-                button.Height = 32;
-                var resetText = value?.ResetAt is > 0
-                    ? " · 重置 " + DateTimeOffset.FromUnixTimeMilliseconds(value.ResetAt).ToLocalTime().ToString("MM-dd HH:mm") : "";
-                button.ToolTip = identity + "\n7d 已用 " + used + resetText + (account.Error == null ? "" : "\n" + account.Error);
+                button.Padding = new Thickness(8, 5, 8, 5);
                 AutomationProperties.SetName(button, identity + (position == 0 ? " 未选" : $" 第 {position} 位"));
+                AutomationProperties.SetHelpText(button, $"7d 已用 {used} {reset} {account.Error}".Trim());
                 button.Click += (_, _) =>
                 {
                     if (!selected.Remove(account.Id)) selected.Add(account.Id);
-                    Render();
+                    Render(account.Id);
                 };
                 list.Children.Add(button);
+                if (account.Id == focusId) restoreFocus = button;
             }
             if (list.Children.Count == 0)
                 list.Children.Add(Label(query != "" ? "没有匹配账号" : connected ? "没有可见账号，请更新列表。" : "保存连接后可选择账号。", muted));
             Enable();
+            restoreFocus?.Focus();
         }
 
         async Task Run(string progress, Func<string> operation, bool preserveOrder = false)
@@ -247,7 +253,7 @@ internal static partial class Editors
                 }
                 if (ids.Length == 0) return "已清空选择。";
                 store.Execute("quota refresh", null, new());
-                return store.Snapshot().QuotaError ?? "已刷新。百分比为 7d 已用额度，悬停可查看重置时间。";
+                return store.Snapshot().QuotaError ?? "已刷新，百分比为 7d 已用额度。";
             });
         };
         disconnect.Click += async (_, _) =>

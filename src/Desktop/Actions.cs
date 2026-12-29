@@ -92,8 +92,12 @@ internal sealed partial class MainWindow
         Add("排序", () =>
         {
             var list = new StackPanel();
-            foreach (var (key, label) in new[] { ("priority", "优先级"), ("due", "截止时间"), ("status", "状态"), ("progress", "进度"), ("recent", "最近更新") })
-                list.Children.Add(Option(label, () => { sort = key; DrawRows(); scroll.ScrollToTop(); }, active: sort == key));
+            foreach (var (key, label) in new[] { ("manual", "手动排序"), ("priority", "优先级"), ("due", "截止时间"), ("status", "状态"), ("progress", "进度"), ("recent", "最近更新") })
+                list.Children.Add(Option(label, () =>
+                {
+                    store.Execute("config set", "taskSort", new() { ["value"] = key });
+                    scroll.ScrollToTop();
+                }, active: c.TaskSort == key));
             ShowPopup(header, list);
         });
         Add("已完结", () => SetView("done"));
@@ -164,9 +168,9 @@ internal sealed partial class MainWindow
             CaretBrush = B(Ink),
             BorderBrush = B("#464853"),
             Padding = new Thickness(6),
-            FontSize = 12,
-            ToolTip = "YYYY-MM-DD HH:mm"
+            FontSize = 12
         };
+        AutomationProperties.SetName(box, "截止时间 YYYY-MM-DD HH:mm");
         panel.Children.Add(box);
         var buttons = new UniformGrid { Rows = 1, Margin = new Thickness(0, 6, 0, 0) };
         void Commit(string date)
@@ -175,7 +179,7 @@ internal sealed partial class MainWindow
             {
                 Patch(t, "due", date.Trim().Replace(' ', 'T')); popup.IsOpen = false; Reload();
             }
-            catch (WorklogException e) { box.ToolTip = e.Message; box.BorderBrush = B(Red); box.Focus(); box.SelectAll(); Flash(e.Message); }
+            catch (WorklogException e) { box.BorderBrush = B(Red); box.Focus(); box.SelectAll(); Flash(e.Message); }
         }
         void Day(int delta)
         {
@@ -191,12 +195,11 @@ internal sealed partial class MainWindow
         box.Focus(); box.SelectAll();
     }
 
-    static string ShortName(QuotaAccount a)
+    static string? AccountBrand(QuotaAccount account)
     {
-        if (a.Name.Contains("plus", StringComparison.OrdinalIgnoreCase)) return "Plus";
-        if (a.Platform.Contains("anthropic", StringComparison.OrdinalIgnoreCase)) return "Claude";
-        if (a.Platform.Contains("openai", StringComparison.OrdinalIgnoreCase)) return "GPT";
-        return a.Name.Length <= 6 ? a.Name : "#" + a.Id;
+        if (account.Platform.Contains("anthropic", StringComparison.OrdinalIgnoreCase)) return "Claude";
+        if (account.Platform.Contains("openai", StringComparison.OrdinalIgnoreCase)) return "ChatGPT";
+        return null;
     }
     readonly Border footerContent = new();
     readonly FrameworkElement refreshIcon = Glyph("refresh", "#B7BCC8", 15);
@@ -237,31 +240,36 @@ internal sealed partial class MainWindow
         Place(line, 0, clock);
         var weekly = Row(Text("7d", 10, "#969BA8"));
         var selected = state.SelectedAccounts.Select(id => state.Accounts.Find(x => x.Id == id)).OfType<QuotaAccount>().ToList();
-        var tips = new List<string> { "Sub2API · 7d 已用" };
-        if (state.QuotaError != null) tips.Add(state.QuotaError);
+        var accessibleSummary = new List<string> { "Sub2API · 7d 已用" };
+        if (state.QuotaError != null) accessibleSummary.Add(state.QuotaError);
         if (selected.Count == 0) weekly.Children.Add(Gap(Text("额度设置", 11, Muted), 5));
         int shown = 0;
         foreach (var acc in selected)
         {
             var value = acc.Windows.Find(w => w.Label == "7d");
             string used = value == null ? "—" : $"{value.Used:0}%";
-            string name = selected.Count(x => ShortName(x) == ShortName(acc)) > 1 ? "#" + acc.Id : ShortName(acc);
             var hue = value == null || acc.Stale ? Muted : value.Used >= 90 ? Red : value.Used >= 70 ? Amber : Green;
             if (shown++ < 2)
             {
-                var label = Text(name, 10.5, "#C1C6D0");
-                label.MaxWidth = selected.Count > 2 ? 30 : 40;
-                weekly.Children.Add(Gap(UsageRing(value?.Used ?? 0, hue), 7, 3));
-                weekly.Children.Add(label);
+                weekly.Children.Add(Gap(UsageRing(value?.Used ?? 0, hue), 10, 4));
+                string? brand = AccountBrand(acc);
+                if (brand != null) weekly.Children.Add(ProviderIcon(brand));
+                if (brand == null || selected.Take(2).Count(a => AccountBrand(a) == brand) > 1)
+                {
+                    var name = brand == null && acc.Name.Length <= 6 ? acc.Name : "#" + acc.Id;
+                    var label = Text(name, 10.5, "#C1C6D0");
+                    label.MaxWidth = selected.Count > 2 ? 30 : 40;
+                    weekly.Children.Add(Gap(label, brand == null ? 0 : 2));
+                }
                 weekly.Children.Add(Gap(Text((acc.Stale ? "旧" : "") + used, 11, acc.Stale ? Amber : Ink, true), 3));
             }
-            tips.Add($"{acc.Name}  #{acc.Id} · {used}" + (acc.Stale ? "（旧数据）" : ""));
-            if (acc.SampledAt > 0) tips.Add("采样 " + DateTimeOffset.FromUnixTimeMilliseconds(acc.SampledAt).LocalDateTime.ToString("MM-dd HH:mm"));
-            if (value?.ResetAt > 0) tips.Add("重置 " + DateTimeOffset.FromUnixTimeMilliseconds(value.ResetAt).LocalDateTime.ToString("MM-dd HH:mm"));
+            accessibleSummary.Add($"{acc.Name}  #{acc.Id} · {used}" + (acc.Stale ? "（旧数据）" : ""));
+            if (acc.SampledAt > 0) accessibleSummary.Add("采样 " + DateTimeOffset.FromUnixTimeMilliseconds(acc.SampledAt).LocalDateTime.ToString("MM-dd HH:mm"));
+            if (value?.ResetAt > 0) accessibleSummary.Add("重置 " + DateTimeOffset.FromUnixTimeMilliseconds(value.ResetAt).LocalDateTime.ToString("MM-dd HH:mm"));
         }
         if (selected.Count > 2) weekly.Children.Add(Gap(Text("+" + (selected.Count - 2), 10, Muted), 4));
         var scaled = new Viewbox { Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly, Child = weekly };
-        var quota = Btn(scaled, string.Join("\n", tips), () => ActionSafe(() => QuotaDialog.Open(this, store)), height: 27);
+        var quota = Btn(scaled, string.Join("\n", accessibleSummary), () => ActionSafe(() => QuotaDialog.Open(this, store)), height: 27);
         quota.HorizontalAlignment = HorizontalAlignment.Right;
         quota.HorizontalContentAlignment = HorizontalAlignment.Right;
         Place(line, 1, quota);

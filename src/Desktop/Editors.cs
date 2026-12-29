@@ -21,7 +21,7 @@ internal static partial class Editors
     }
 
     private static readonly Brush PanelBg = Paint("#1C1D21"), Surface = Paint("#282A30"),
-        Edge = Paint("#393B43"), Ink = Paint("#ECEEF3"), Muted = Paint("#A4A8B3"),
+        Edge = Paint("#393B43"), HotEdge = Paint("#686E7A"), Ink = Paint("#ECEEF3"), Muted = Paint("#A4A8B3"),
         Accent = Paint("#FF895E"), Active = Paint("#432F2A"), Danger = Paint("#FF8885");
 
     private static TextBlock Label(string text, Brush? color = null, double size = 12) => new()
@@ -35,22 +35,39 @@ internal static partial class Editors
 
     private static ControlTemplate MakeButtonTemplate()
     {
-        var border = new FrameworkElementFactory(typeof(Border));
-        border.SetValue(Border.CornerRadiusProperty, new CornerRadius(6));
-        border.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
-        border.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Control.PaddingProperty));
+        // Keep feedback separate from the base fill so the selected color and caption remain legible.
+        var root = new FrameworkElementFactory(typeof(Grid));
+        var fill = new FrameworkElementFactory(typeof(Border));
+        fill.SetValue(Border.CornerRadiusProperty, new CornerRadius(6));
+        fill.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
+        root.AppendChild(fill);
+        var feedback = new FrameworkElementFactory(typeof(Border), "Feedback");
+        feedback.SetValue(Border.CornerRadiusProperty, new CornerRadius(6));
+        feedback.SetValue(Border.BorderThicknessProperty, new Thickness(1));
+        feedback.SetValue(UIElement.IsHitTestVisibleProperty, false);
+        root.AppendChild(feedback);
+        var padding = new FrameworkElementFactory(typeof(Border));
+        padding.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Control.PaddingProperty));
         var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
         presenter.SetValue(FrameworkElement.HorizontalAlignmentProperty,
             new TemplateBindingExtension(Control.HorizontalContentAlignmentProperty));
         presenter.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
-        border.AppendChild(presenter);
-        var template = new ControlTemplate(typeof(Button)) { VisualTree = border };
-        foreach (var (property, opacity) in new[] { (UIElement.IsMouseOverProperty, .80), (ButtonBase.IsPressedProperty, .63) })
+        padding.AppendChild(presenter);
+        root.AppendChild(padding);
+        var template = new ControlTemplate(typeof(Button)) { VisualTree = root };
+        void Feedback(DependencyProperty property, string stroke, string? tint = null)
         {
             var trigger = new Trigger { Property = property, Value = true };
-            trigger.Setters.Add(new Setter(UIElement.OpacityProperty, opacity));
+            trigger.Setters.Add(new Setter(Border.BorderBrushProperty, Paint(stroke), "Feedback"));
+            if (tint != null) trigger.Setters.Add(new Setter(Border.BackgroundProperty, Paint(tint), "Feedback"));
             template.Triggers.Add(trigger);
         }
+        Feedback(UIElement.IsMouseOverProperty, "#45FFFFFF", "#16FFFFFF");
+        Feedback(UIElement.IsKeyboardFocusedProperty, "#FFFFCCB7");
+        Feedback(ButtonBase.IsPressedProperty, "#FFFFA17D", "#39000000");
+        var disabled = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
+        disabled.Setters.Add(new Setter(UIElement.OpacityProperty, 0d, "Feedback"));
+        template.Triggers.Add(disabled);
         return template;
     }
 
@@ -64,6 +81,7 @@ internal static partial class Editors
             MinHeight = 27,
             Padding = new Thickness(8, 3, 8, 3),
             Template = ButtonTemplate,
+            FocusVisualStyle = null,
             HorizontalContentAlignment = HorizontalAlignment.Center,
             FontSize = 12,
             Cursor = Cursors.Hand,
@@ -73,6 +91,25 @@ internal static partial class Editors
         };
         if (action != null) button.Click += (_, _) => action();
         return button;
+    }
+
+    private static void SetSelected(Button b, bool selected)
+    {
+        b.Background = selected ? Active : Surface;
+        b.Foreground = selected ? Accent : Muted;
+        b.FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal;
+        AutomationProperties.SetItemStatus(b, selected ? "已选" : "未选");
+    }
+
+    private static void FieldFeedback(Border frame, Control input)
+    {
+        var idle = frame.BorderBrush;
+        void Update() => frame.BorderBrush = input.IsKeyboardFocusWithin ? Accent :
+            input.IsEnabled && frame.IsMouseOver ? HotEdge : idle;
+        frame.MouseEnter += (_, _) => Update();
+        frame.MouseLeave += (_, _) => Update();
+        input.IsKeyboardFocusWithinChanged += (_, _) => Update();
+        input.IsEnabledChanged += (_, _) => Update();
     }
 
     // Let the first element fill the row. Give the controls on its right their natural widths.
@@ -118,8 +155,7 @@ internal static partial class Editors
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden
             };
             AutomationProperties.SetName(Box, label);
-            Box.GotKeyboardFocus += (_, _) => BorderBrush = Accent;
-            Box.LostKeyboardFocus += (_, _) => BorderBrush = Edge;
+            FieldFeedback(this, Box);
             var hintLabel = Label(hint ?? label, Muted);
             hintLabel.Margin = new Thickness(2, 0, 0, 0);
             hintLabel.IsHitTestVisible = false;
@@ -155,13 +191,7 @@ internal static partial class Editors
         {
             if (key == Value) return;
             Value = key;
-            foreach (Button b in Children)
-            {
-                bool on = (string)b.Tag == key;
-                b.Background = on ? Active : Surface;
-                b.Foreground = on ? Accent : Muted;
-                b.FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal;
-            }
+            foreach (Button b in Children) SetSelected(b, (string)b.Tag == key);
             Changed?.Invoke();
         }
     }
@@ -199,8 +229,8 @@ internal static partial class Editors
             var close = Btn("×", Close);
             close.FontSize = 17;
             close.Background = Brushes.Transparent;
-            close.ToolTip = "关闭 · Esc";
             AutomationProperties.SetName(close, "关闭");
+            AutomationProperties.SetAcceleratorKey(close, "Esc");
             var header = Row(heading, close);
             header.Background = Brushes.Transparent;
             header.Margin = new Thickness(0, 0, 0, 3);
@@ -291,7 +321,7 @@ internal static partial class Editors
         {
             commit.Content = action;
             commit.IsDefault = true;
-            commit.ToolTip = "Ctrl + Enter";
+            AutomationProperties.SetAcceleratorKey(commit, "Ctrl+Enter");
             commit.Click += (_, _) => Run(() => { save(); DialogResult = true; });
             var cancel = Btn("取消", Close);
             var footer = Row(actions, cancel, commit);

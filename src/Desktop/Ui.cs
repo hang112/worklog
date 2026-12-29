@@ -6,6 +6,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Xml.Linq;
 using Path = System.Windows.Shapes.Path;
 
 namespace Worklog.Desktop;
@@ -89,7 +90,7 @@ internal static class Ui
     }
     private static ControlTemplate BuildButton()
     {
-        var root = new FrameworkElementFactory(typeof(Border));
+        var root = new FrameworkElementFactory(typeof(Border), "ButtonSurface");
         root.SetValue(Border.CornerRadiusProperty, new CornerRadius(5));
         root.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
         root.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Control.PaddingProperty));
@@ -98,10 +99,17 @@ internal static class Ui
         content.SetValue(FrameworkElement.HorizontalAlignmentProperty, new TemplateBindingExtension(Control.HorizontalContentAlignmentProperty));
         root.AppendChild(content);
         var template = new ControlTemplate(typeof(Button)) { VisualTree = root };
-        foreach (var prop in new[] { UIElement.IsMouseOverProperty, UIElement.IsKeyboardFocusedProperty })
+        foreach (var (property, shade) in new[] {
+            (UIElement.IsMouseOverProperty, Hover),
+            (UIElement.IsKeyboardFocusedProperty, "#393A44"),
+            (ButtonBase.IsPressedProperty, "#554038")
+        })
         {
-            var trigger = new Trigger { Property = prop, Value = true };
-            trigger.Setters.Add(new Setter(Control.BackgroundProperty, B(Hover))); template.Triggers.Add(trigger);
+            var trigger = new Trigger { Property = property, Value = true };
+            trigger.Setters.Add(new Setter(Border.BackgroundProperty, B(shade), "ButtonSurface"));
+            if (property == ButtonBase.IsPressedProperty)
+                trigger.Setters.Add(new Setter(UIElement.OpacityProperty, 0.8, "ButtonSurface"));
+            template.Triggers.Add(trigger);
         }
         return template;
     }
@@ -113,7 +121,6 @@ internal static class Ui
             Content = content,
             Cursor = Cursors.Hand,
             Background = Brushes.Transparent,
-            ToolTip = label,
             Template = ButtonSkin,
             Height = height,
             HorizontalContentAlignment = HorizontalAlignment.Center,
@@ -121,7 +128,7 @@ internal static class Ui
             Padding = new Thickness(0)
         };
         if (width.HasValue) btn.Width = width.Value;
-        AutomationProperties.SetName(btn, label); ToolTipService.SetInitialShowDelay(btn, 400);
+        AutomationProperties.SetName(btn, label);
         btn.Click += (_, e) => { e.Handled = true; action(); }; return btn;
     }
     public static FrameworkElement Glyph(string key, string color = Muted, double size = 15)
@@ -167,6 +174,30 @@ internal static class Ui
         var canvas = new Canvas { Width = 24, Height = 24 }; canvas.Children.Add(path);
         return new Viewbox { Width = size, Height = size, Child = canvas, VerticalAlignment = VerticalAlignment.Center };
     }
+    // Both official favicons are single-path vector drawings. Cache the geometry
+    // from the embedded SVGs and use ChatGPT's dark-mode foreground.
+    private static readonly Dictionary<string, Geometry> Marks = new();
+    public static FrameworkElement ProviderIcon(string brand)
+    {
+        if (!Marks.TryGetValue(brand, out var shape))
+        {
+            using var data = typeof(Ui).Assembly.GetManifestResourceStream($"Worklog.{brand}.svg")!;
+            var svg = XElement.Load(data);
+            string path = svg.Element(svg.Name.Namespace + "path")!.Attribute("d")!.Value;
+            shape = Geometry.Parse("F1 " + path);
+            shape.Freeze();
+            Marks.Add(brand, shape);
+        }
+        var mark = new Path
+        {
+            Data = shape, Stretch = Stretch.Uniform, Width = 15, Height = 15,
+            Fill = brand == "Claude" ? B("#D97757") : Brushes.White,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        AutomationProperties.SetName(mark, brand);
+        return mark;
+    }
+
     public static FrameworkElement UsageRing(double used, string color)
     {
         const double r = 4.5, center = 5.5;

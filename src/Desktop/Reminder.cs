@@ -99,7 +99,6 @@ internal static partial class Editors
         text.FontWeight = FontWeights.SemiBold;
         open.Content = text;
         open.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-        open.ToolTip = title + "\n打开 Worklog";
         AutomationProperties.SetName(open, "打开 Worklog · " + title);
         open.Background = PanelBg;
         open.Padding = new Thickness(0);

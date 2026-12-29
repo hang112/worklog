@@ -10,6 +10,7 @@ internal sealed record Command(string Summary, string Positional = "", string Op
 internal static class Catalog
 {
     private const string TaskFields = "title description project priority status progress due follow";
+    private static readonly string[] TaskSorts = ["manual", "priority", "due", "status", "progress", "recent"];
     private const string TimerFields = "title task seconds at";
     private const string NoteFields = "title text pinned color";
 
@@ -20,10 +21,11 @@ internal static class Catalog
         ["app show"] = new("显示桌面窗口，未运行时启动"),
         ["app hide"] = new("隐藏窗口，保留后台提醒"),
         ["app quit"] = new("请求桌面进程退出，同时停止后台提醒", "", "yes"),
-        ["task list"] = new("查询任务，默认只返回未完结任务", "", "status project priority due query"),
+        ["task list"] = new("查询任务，默认按应用排序返回未完结任务，sort 只影响本次查询", "", "status project priority due query sort"),
         ["task show"] = new("查看任务", "id"),
         ["task add"] = new("新建任务，必填 title", "", TaskFields, true),
         ["task update"] = new("按字段修改任务，进度达 100 自动完结", "id", TaskFields, true),
+        ["task move"] = new("移到另一任务之前或之后，before 和 after 二选一，版本使用 data status 的 revision", "id", "before after", true),
         ["task done"] = new("完结任务", "id", "", true),
         ["task reopen"] = new("恢复完结前的状态与进度", "id", "", true),
         ["task delete"] = new("删除任务", "id", "yes", true),
@@ -73,12 +75,13 @@ internal static class Catalog
         string[]? choices = name switch
         {
             "priority" => ["P0", "P1", "P2", "P3"],
+            "sort" => TaskSorts,
             "status" when command == "timer list" => ["running", "paused", "finished"],
             "status" when command == "task list" => ["active", "all", "todo", "doing", "waiting", "tracking", "done"],
             "status" => ["todo", "doing", "waiting", "tracking", "done"],
             "color" => ["yellow", "green", "blue", "pink", "purple"],
-            "key" when command == "config get" => ["priority", "autoLog", "sound", "notify", "topmost", "quotaMinutes", "quotaServer"],
-            "key" => ["priority", "autoLog", "sound", "notify", "topmost", "quotaMinutes"],
+            "key" when command == "config get" => ["priority", "taskSort", "autoLog", "sound", "notify", "topmost", "quotaMinutes", "quotaServer"],
+            "key" => ["priority", "taskSort", "autoLog", "sound", "notify", "topmost", "quotaMinutes"],
             "format" => ["md", "json"],
             _ => null
         };
@@ -93,6 +96,7 @@ internal static class Catalog
                 byKey = new
                 {
                     priority = "P0 | P1 | P2 | P3",
+                    taskSort = string.Join(" | ", TaskSorts),
                     autoLog = "boolean",
                     sound = "boolean",
                     notify = "boolean",
@@ -139,6 +143,8 @@ internal static class Catalog
                 write = x.Value.Write || x.Key is "app show" or "app hide" or "app quit" or
                     "quota connect" or "quota disconnect" or "quota discover" or "quota refresh",
                 supportsWriteOptions = x.Value.Write,
+                ifVersionSource = !x.Value.Write ? null :
+                    x.Key != "task move" && x.Value.Parameters.Contains("id") ? "version" : "revision",
                 supportsInput = x.Key != "quota connect",
                 supportsBatch = SupportsBatch(x.Key),
                 inputShape = x.Key is "batch" ? "array" : x.Key is "quota connect" ? "key-stdin" : "object",
@@ -148,6 +154,7 @@ internal static class Catalog
                 mutuallyExclusive = x.Key == "timer update" ? new[] { "seconds", "at" } : Array.Empty<string>(),
                 exactlyOneOf = x.Key switch
                 {
+                    "task move" => new[] { "before", "after" },
                     "timer add" => new[] { "seconds", "at" },
                     "quota select" => new[] { "ids", "clear" },
                     _ => Array.Empty<string>()

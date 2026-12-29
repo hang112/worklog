@@ -69,6 +69,7 @@ public sealed partial class Store
         if (verb is not ("add" or "update" or "done" or "reopen")) throw Invalid("不支持的任务操作");
         bool add = current == null;
         var t = current ?? New(s, "T", s.Tasks);
+        if (add && (s.Config.TaskSort == "manual" || s.TaskOrder.Count != 0)) s.TaskOrder.Add(t.Id);
         var details = (t.Title, t.Project, t.Description, t.Priority, t.Due);
         var oldStatus = t.Status;
         int oldProgress = t.Progress;
@@ -180,11 +181,10 @@ public sealed partial class Store
                 if (due == "today") due = DateTime.Today.ToString("yyyy-MM-dd");
                 if (due != null && due != "overdue") Day(due);
                 if (a.TryGetValue("priority", out var p)) Priority(p);
-                return s.Tasks.Where(t => (status == "active" ? t.Status != "done" : status == "all" || t.Status == status)
+                return OrderedTasks(s, a.GetValueOrDefault("sort")).Where(t => (status == "active" ? t.Status != "done" : status == "all" || t.Status == status)
                     && (due == "overdue" ? t.Status != "done" && t.Due != "" && ParseTime(t.Due) < Now : due == null || t.Due.StartsWith(due))
                     && (p == null || p == t.Priority) && (!a.ContainsKey("project") || a["project"] == t.Project)
-                    && Match(t.Title, t.Description, t.Id, t.Project)).OrderBy(t => t.Priority)
-                    .ThenBy(t => t.Due == "" ? "9999" : t.Due).ThenByDescending(t => t.CreatedAt).ToList();
+                    && Match(t.Title, t.Description, t.Id, t.Project)).ToList();
             case "note":
                 var pinned = a.TryGetValue("pinned", out var flag) ? Bool(flag) : (bool?)null;
                 return s.Notes.Where(n => (!pinned.HasValue || n.Pinned == pinned) && Match(n.Title, n.Text, n.Id))
@@ -264,6 +264,7 @@ public sealed partial class Store
             {
                 case TaskItem t:
                     s.Tasks.Remove(t);
+                    s.TaskOrder.Remove(t.Id);
                     foreach (var log in s.Logs.Where(l => l.TaskId == id)) { log.TaskId = ""; Touch(s, log); }
                     foreach (var timer in s.Timers.Where(r => r.TaskId == id)) { timer.TaskId = ""; Touch(s, timer); }
                     break;
@@ -274,6 +275,7 @@ public sealed partial class Store
             return new { deleted = id };
         }
         if (verb == "update" && a.Count == 0) throw Invalid("请提供修改内容");
+        if (kind == "task" && verb == "move") return MoveTask(s, (TaskItem)current!, a);
         if (kind == "task") return TaskAction(s, verb, (TaskItem?)current, a);
         if (kind == "timer") return TimerAction(s, verb, (TimerItem?)current, a);
         if (current is Note source && verb == "to-task")

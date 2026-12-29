@@ -34,7 +34,6 @@ internal static partial class Editors
             box.FontSize = 24;
             box.FontWeight = FontWeights.SemiBold;
             box.TextAlignment = TextAlignment.Center;
-            box.ToolTip = part;
             box.GotKeyboardFocus += (_, _) => box.SelectAll();
             box.PreviewTextInput += (_, e) => e.Handled = !e.Text.All(char.IsAsciiDigit);
             box.LostKeyboardFocus += (_, _) => box.Text = box.Text.PadLeft(2, '0');
@@ -48,19 +47,20 @@ internal static partial class Editors
             boxes[1].Text = (seconds / 60 % 60).ToString("00", Invariant);
             boxes[2].Text = (seconds % 60).ToString("00", Invariant);
         }
-        int Seconds()
+        int Seconds(bool validate = true)
         {
             int result = 0;
             foreach (var box in boxes)
             {
                 if (!int.TryParse(box.Text, out int n) || n < 0 || n > (box == boxes[0] ? 99 : 59))
                 {
+                    if (!validate) return -1;
                     box.Focus();
                     throw new ArgumentException("小时范围为 0–99，分钟和秒为 0–59。");
                 }
                 result = result * 60 + n;
             }
-            if (result == 0) throw new ArgumentException("请设置倒计时时长。");
+            if (validate && result == 0) throw new ArgumentException("请设置倒计时时长。");
             return result;
         }
 
@@ -70,10 +70,18 @@ internal static partial class Editors
         foreach (int seconds in new[] { 10, 300, 900, 1500 })
         {
             var b = Btn(seconds == 10 ? "10 秒" : seconds / 60 + " 分钟", () => SetDuration(seconds));
+            b.Tag = seconds;
             b.Padding = new Thickness(1, 2, 1, 2);
             b.Margin = new Thickness(2, 0, 2, 0);
             shortcuts.Children.Add(b);
         }
+        void SelectDuration()
+        {
+            int current = Seconds(validate: false);
+            foreach (Button b in shortcuts.Children) SetSelected(b, (int)b.Tag == current);
+        }
+        foreach (var box in boxes) box.TextChanged += (_, _) => SelectDuration();
+        SelectDuration();
         duration.Children.Add(shortcuts);
         form.Add(duration);
 
@@ -178,7 +186,6 @@ internal static partial class Editors
                 details.Background = PanelBg;
                 details.Padding = new Thickness(0);
                 details.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-                details.ToolTip = "编辑 · " + item.Title;
                 AutomationProperties.SetName(details, "编辑 " + item.Title);
                 var time = Label("", item.Status == "paused" ? Muted : Ink, 11.5);
                 clocks.Add((item, time));
@@ -192,7 +199,6 @@ internal static partial class Editors
                 }
                 var remove = Btn("×", () => Change("delete"), false, Muted);
                 remove.FontSize = 15;
-                remove.ToolTip = "取消计时器";
                 AutomationProperties.SetName(remove, "取消计时器 " + item.Title);
                 controls.Add(remove);
                 var row = Row(details, controls.ToArray());

@@ -32,6 +32,12 @@ def check(exe: Path, home: Path) -> None:
     assert catalog["timer add"]["fields"]["seconds"]["minimum"] == 1
     assert catalog["data import"]["requiresYesUnlessDryRun"]
     assert "quotaMinutes" in catalog["config set"]["fields"]["value"]["byKey"]
+    modes = {"manual", "priority", "due", "status", "progress", "recent"}
+    assert set(catalog["task list"]["fields"]["sort"]["choices"]) == modes
+    assert set(catalog["config set"]["fields"]["value"]["byKey"]["taskSort"].split(" | ")) == modes
+    assert catalog["task move"]["ifVersionSource"] == "revision"
+    assert catalog["task move"]["supportsBatch"] and catalog["task move"]["supportsWriteOptions"]
+    assert set(catalog["task move"]["exactlyOneOf"]) == {"before", "after"}
     assert not run("app", "status")["running"]
     assert not run("--input", "-", stdin={"command": "app hide"})["signaled"]
     assert run("app", "quit", expect=2)["code"] == "CONFIRM_REQUIRED"
@@ -162,6 +168,72 @@ def check(exe: Path, home: Path) -> None:
     assert run("data", "status")["revision"] == alarm["version"]
     assert run("timer", "snooze", alarm["id"])["id"] == preview["id"]
     assert not run("timer", "show", alarm["id"])["notice"]
+
+    # Work in an isolated project so the order is independent of the concurrent writers above.
+    project = "手动排序验证"
+
+    def order(*options):
+        return [t["id"] for t in run("task", "list", "--project", project, *options)]
+
+    run("config", "set", "taskSort", "manual")
+    records = [run("task", "add", "--title", name, "--project", project, "--priority", priority)
+               for name, priority in [("甲", "P2"), ("乙", "P0"), ("丙", "P1")]]
+    a, b, c = [row["id"] for row in records]
+    assert order() == [a, b, c]
+    assert order("--sort", "priority") == [b, c, a]
+    views = run(*batch, stdin=[{"command": "task list", "project": project, "sort": mode}
+                              for mode in ("due", "status", "progress", "recent")])
+    assert all({row["id"] for row in view} == {a, b, c} for view in views)
+    assert run("config", "get", "taskSort")["taskSort"] == "manual"
+    logs = run("log", "list")
+    revision = run("data", "status")["revision"]
+    assert revision != records[0]["version"]
+    move = ("task", "move", a, "--after", c, "--if-version", str(revision))
+    run(*move, "--dry-run")
+    assert order() == [a, b, c] and run("data", "status")["revision"] == revision
+    moved = run(*move, "--request-id", "move-after")
+    assert moved["id"] == a and moved["sort"] == "manual" and moved["after"] == c
+    assert run(*move, "--request-id", "move-after") == moved
+    assert run(*move, expect=4)["code"] == "VERSION_CONFLICT"
+    assert order() == [b, c, a]
+    run("config", "set", "taskSort", "priority")
+    result = run(*batch, stdin=[
+        {"command": "task move", "id": c, "before": b},
+        {"command": "task list", "project": project},
+    ])
+    assert result[0]["sort"] == "manual" and result[0]["before"] == b
+    assert [row["id"] for row in result[1]] == [c, b, a]
+    assert run("config", "get", "taskSort")["taskSort"] == "manual"
+    run("config", "set", "taskSort", "priority")
+    assert order() == [b, c, a] and order("--sort", "manual") == [c, b, a]
+    run("config", "set", "taskSort", "manual")
+    assert order() == [c, b, a]
+    assert run("log", "list") == logs
+    assert [run("task", "show", key) for key in (a, b, c)] == records
+
+    for args in [(), ("--before", a), ("--after", b, "--before", c)]:
+        run("task", "move", a, *args, expect=2)
+    run("task", "move", a, "--before", "T999999", expect=3)
+    run("task", "move", "T999999", "--after", a, expect=3)
+    run("task", "list", "--sort", "unknown", expect=2)
+    run("config", "set", "taskSort", "unknown", expect=2)
+    run("task", "done", c)
+    run("task", "move", a, "--after", c, expect=4)
+    run("task", "move", c, "--before", a, expect=4)
+    run("task", "reopen", c)
+    assert order() == [c, b, a]
+    ordered = run("data", "export")
+    run("task", "delete", b, "--yes")
+    assert b not in run("data", "export")["taskOrder"]
+    run("data", "import", "--in", "-", "--yes", stdin=ordered)
+    assert order() == [c, b, a]
+    invalid = {**ordered, "taskOrder": [a, a]}
+    run("data", "import", "--in", "-", "--yes", stdin=invalid, expect=2)
+    assert order() == [c, b, a]
+    ordered.pop("taskOrder")
+    ordered["config"].pop("taskSort")
+    run("data", "import", "--in", "-", "--yes", stdin=ordered)
+    assert order() == [b, c, a]
 
 
 if __name__ == "__main__":

@@ -83,8 +83,16 @@ internal static partial class Editors
         {
             var b = Btn(p + "%", () => progress.Value = p.ToString(Invariant));
             b.Margin = new Thickness(0, 0, 4, 0);
+            b.Tag = p;
             quick.Children.Add(b);
         }
+        void SelectProgress()
+        {
+            bool valid = int.TryParse(progress.Value, out int current);
+            foreach (Button b in quick.Children) SetSelected(b, valid && (int)b.Tag == current);
+        }
+        progress.Box.TextChanged += (_, _) => SelectProgress();
+        SelectProgress();
         form.Add(title);
         form.Add(desc);
         form.Add(status, "状态");
@@ -165,7 +173,9 @@ internal static partial class Editors
                 var search = new Field("搜索任务");
                 var items = new StackPanel();
                 picker.Add(search);
-                picker.Add(Btn("不关联任务", () => { Set(""); picker.Close(); }));
+                var unlinked = Btn("不关联任务", () => { Set(""); picker.Close(); });
+                SetSelected(unlinked, Id == "");
+                picker.Add(unlinked);
                 picker.Add(items);
                 void Refresh()
                 {
@@ -174,9 +184,10 @@ internal static partial class Editors
                                  .OrderBy(t => t.Status == "done"))
                     {
                         var b = Btn("", () => { Set(t.Id); picker.Close(); });
+                        SetSelected(b, Id == t.Id);
                         b.Content = Label(t.Title + (t.Status == "done" ? " · 已完结" : ""), Id == t.Id ? Accent : Ink);
                         b.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-                        b.ToolTip = t.Id + " · " + t.Title;
+                        AutomationProperties.SetName(b, t.Id + " · " + t.Title);
                         b.Margin = new Thickness(0, 0, 0, 4);
                         items.Children.Add(b);
                     }
@@ -246,7 +257,12 @@ internal static partial class Editors
         void Choose(string value)
         {
             color = value;
-            foreach (Button b in swatches.Children) b.Content = (string)b.Tag == color ? "✓" : "";
+            foreach (Button b in swatches.Children)
+            {
+                bool selected = (string)b.Tag == color;
+                b.Content = selected ? "✓" : "";
+                AutomationProperties.SetItemStatus(b, selected ? "已选" : "未选");
+            }
         }
         foreach (var (value, name, hex) in new[] { ("yellow","杏黄","#F3CB7F"), ("green","薄荷","#80CDB3"),
                      ("blue","雾蓝","#8EBBF1"), ("pink","樱粉","#EEA2B7"), ("purple","淡紫","#BAA7E8") })
@@ -258,7 +274,6 @@ internal static partial class Editors
             b.Padding = new Thickness(0);
             b.Margin = new Thickness(0, 0, 7, 0);
             b.Tag = value;
-            b.ToolTip = name;
             AutomationProperties.SetName(b, name);
             swatches.Children.Add(b);
         }
@@ -267,8 +282,8 @@ internal static partial class Editors
         void Pin()
         {
             pin.Content = pinned ? "已置顶" : "置顶";
-            pin.Foreground = pinned ? Accent : Muted;
-            pin.Background = pinned ? Active : Surface;
+            SetSelected(pin, pinned);
+            AutomationProperties.SetName(pin, pinned ? "取消置顶" : "置顶便签");
         }
         pin.Click += (_, _) => { pinned = !pinned; Pin(); };
         Pin();

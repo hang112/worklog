@@ -58,7 +58,7 @@ internal sealed partial class MainWindow : Window
     };
     readonly Popup popup = new() { AllowsTransparency = true, StaysOpen = false, PopupAnimation = PopupAnimation.None };
     State state;
-    string view = "all", sort = "priority", query = "";
+    string view = "all", query = "";
     readonly List<string> labels = ["全部任务", "今日截止", "已逾期", "待办", "进行中", "等反馈", "持续跟踪", "已完结"];
     readonly string[] filters = ["all", "today", "late", "todo", "doing", "waiting", "tracking", "done"];
     TextBlock count = Text("0", 10.5, "#B9BDCA", true);
@@ -108,6 +108,7 @@ internal sealed partial class MainWindow : Window
         ConfigureFooter();
         scroll.Background = Brushes.Transparent;
         scroll.Content = rows;
+        ConfigureTaskDrag();
         foreach (var el in new FrameworkElement[] { scroll, thumb, notice }) { Grid.SetRow(el, 1); root.Children.Add(el); }
         scroll.ScrollChanged += (_, _) => UpdateScroll();
         Content = new Border
@@ -121,7 +122,7 @@ internal sealed partial class MainWindow : Window
         clearNotice.Tick += (_, _) => { notice.Visibility = Visibility.Collapsed; clearNotice.Stop(); };
         KeyDown += Keys;
         Deactivated += (_, _) => { if (popup.IsOpen && !popup.IsKeyboardFocusWithin) popup.IsOpen = false; };
-        var menu = new Forms.ContextMenuStrip();
+        var menu = new Forms.ContextMenuStrip { ShowItemToolTips = false };
         menu.Items.Add("显示 Worklog", null, (_, _) => Reveal());
         menu.Items.Add("新建任务", null, (_, _) => { Reveal(); ActionSafe(QuickAdd); });
         menu.Items.Add("定时器", null, (_, _) => { Reveal(); ActionSafe(() => Editors.TimerForm(this, store)); });
@@ -167,6 +168,7 @@ internal sealed partial class MainWindow : Window
     {
         popup.IsOpen = false;
         if (!IsEnabled) return;
+        EndTaskDrag(false);
         Hide();
         ShowInTaskbar = false;
     }

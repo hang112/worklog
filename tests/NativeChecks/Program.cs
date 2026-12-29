@@ -17,10 +17,10 @@ using Worklog.Desktop;
 
 class Checks
 {
-    static readonly string exe = Path.GetFullPath("dist/worklog.exe");
+    static readonly string exe = Path.GetFullPath(Environment.GetEnvironmentVariable("WORKLOG_TEST_EXE") ?? "dist/worklog.exe");
     static string Run(params string[] arguments)
     {
-        var info = new ProcessStartInfo(exe) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
+        var info = new ProcessStartInfo(exe) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, StandardOutputEncoding = Encoding.UTF8 };
         foreach (string arg in arguments) info.ArgumentList.Add(arg);
         using var p = Process.Start(info)!;
         string output = p.StandardOutput.ReadToEnd();
@@ -39,7 +39,7 @@ class Checks
         using var evt = new EventWaitHandle(false, EventResetMode.AutoReset);
         var window = new MainWindow(store, evt, "WorklogChecks-" + Guid.NewGuid().ToString("N"));
         var root = (FrameworkElement)window.Content;
-        void Invoke(string method) => typeof(MainWindow).GetMethod(method, BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, null);
+        void Invoke(string method, params object[] args) => typeof(MainWindow).GetMethod(method, BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, args);
         void Render(string name, int height)
         {
             Invoke("Tick");
@@ -65,14 +65,14 @@ class Checks
             if (!CanDrag(x, 22)) throw new Exception("Non-draggable header at " + x);
         if (!CanDrag(150, 300)) throw new Exception("No drag on empty list");
         if (!CanDrag(150, 383)) throw new Exception("No drag on empty footer");
-        var create = All<Button>(root).Single(b => Equals(b.ToolTip, "新建任务"));
+        var create = All<Button>(root).Single(b => Equals(AutomationProperties.GetName(b), "新建任务"));
         if (window.CanDragFrom(create, out _)) throw new Exception("Empty-state action intercepted by drag");
         Click(Control("PinWindow"));
         if (!window.Topmost || !store.Snapshot().Config.Topmost) throw new Exception("Pin was not saved");
         Render("pinned", 400);
         Run("config", "set", "topmost", "false");
         Invoke("Tick");
-        if (window.Topmost || !Equals(Control("PinWindow").ToolTip, "窗口置顶")) throw new Exception("Pin out of sync");
+        if (window.Topmost || !Equals(AutomationProperties.GetName(Control("PinWindow")), "窗口置顶")) throw new Exception("Pin out of sync");
         string[] titles = ["优化素材库检索性能", "确认接口联调排期", "整理新版工作台需求", "工作台交互原型设计", "跟踪新版本上线表现", "收集设计评审反馈", "补充 API 接入文档", "申请测试环境权限", "接入自动化构建流程", "跟进 AI 工具使用情况", "准备本周项目周报"];
         int[] progress = [65, 80, 0, 40, 70, 60, 0, 50, 25, 35, 0];
         var batch = titles.Select((t, i) => new
@@ -96,10 +96,21 @@ class Checks
             new(){Id=1,Name="测试 A",Platform="openai",Windows=[new(){Used=18}]},
             new(){Id=2,Name="测试 B",Platform="anthropic",Windows=[new(){Used=76}]}
         ];
-        mock.SelectedAccounts = [1, 2];
+        mock.SelectedAccounts = [2, 1];
         Invoke("DrawFooter");
         Render("quota", 432);
+        var brands = All<System.Windows.Shapes.Path>(root).Select(AutomationProperties.GetName)
+            .Where(name => name is "Claude" or "ChatGPT");
+        if (!brands.SequenceEqual(new[] { "Claude", "ChatGPT" }) ||
+            All<TextBlock>(root).Any(t => t.Text is "Claude" or "GPT" or "ChatGPT"))
+            throw new Exception("Quota icons or order incorrect");
         var rows = (StackPanel)typeof(MainWindow).GetField("rows", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(window)!;
+        if (All<FrameworkElement>(root).Any(element => element.ToolTip != null)) throw new Exception("Unexpected tooltip");
+        Invoke("PrepareTaskDrag", rows.Children[2], new Point(90, 80));
+        Invoke("StartTaskDrag");
+        Invoke("AimTaskDrag", new Point(90, 16));
+        Render("drag", 432);
+        Invoke("EndTaskDrag", false);
         var first = (Grid)rows.Children[0];
         first.Children.OfType<Button>().First().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         if (!Run("task", "show", "T001").Contains("\"status\":\"done\"")) throw new Exception("GUI -> CLI");
@@ -121,27 +132,66 @@ class Checks
         window.ShowActivated = false;
         window.Opacity = 0;
         window.Show(); Pump();
-        Click(All<Button>(header).Single(b => Equals(b.ToolTip, "任务筛选")));
+        string[] RowIds() => rows.Children.Cast<Grid>().Select(t => (string)t.Tag).ToArray();
+        string[] CliIds() => JsonDocument.Parse(Run("task", "list")).RootElement.GetProperty("data")
+            .EnumerateArray().Select(t => t.GetProperty("id").GetString()!).ToArray();
+        void Drag(int from, int to, bool commit = true)
+        {
+            var row = (Grid)rows.Children[from];
+            var start = new Point(90, from * 32 + 16);
+            var button = row.Children.OfType<Button>().First(b => Grid.GetColumn(b) == 1);
+            if (!button.CaptureMouse()) throw new Exception("Could not capture task title");
+            Invoke("PrepareTaskDrag", row, start);
+            Invoke("ContinueTaskDrag", new Point(90, start.Y + 1));
+            if (!button.IsMouseCaptured) throw new Exception("Tiny movement intercepted click");
+            Invoke("ContinueTaskDrag", new Point(90, to * 32 + 16));
+            if (button.IsMouseCaptured) throw new Exception("Drag failed to cancel click");
+            Invoke("EndTaskDrag", commit);
+            Pump();
+        }
+        var initial = RowIds();
+        var previousRevision = store.ReadRevision();
+        Drag(1, 4, false);
+        Drag(1, -1);
+        if (!initial.SequenceEqual(RowIds()) || store.ReadRevision() != previousRevision)
+            throw new Exception("Cancelled drop persisted");
+        Drag(0, 3);
+        var shifted = initial.Skip(1).Take(3).Append(initial[0]).Concat(initial.Skip(4)).ToArray();
+        if (!shifted.SequenceEqual(RowIds()) || !shifted.SequenceEqual(CliIds()))
+            throw new Exception("Downward drag or CLI mismatch");
+        Drag(3, 0);
+        if (!initial.SequenceEqual(RowIds()) || !initial.SequenceEqual(CliIds()))
+            throw new Exception("Upward drag or CLI mismatch");
+        Click(All<Button>(header).Single(b => Equals(AutomationProperties.GetName(b), "任务筛选")));
         Pump();
         if (!popup.IsOpen) throw new Exception("No filter menu");
-        Click(All<Button>(popup.Child).Single(b => Equals(b.ToolTip, "持续跟踪")));
+        Click(All<Button>(popup.Child).Single(b => Equals(AutomationProperties.GetName(b), "持续跟踪")));
         Pump();
         if (rows.Children.Count != 4) throw new Exception("Status filter");
-        Click(All<Button>(header).Single(b => Equals(b.ToolTip, "任务筛选")));
+        var filtered = RowIds();
+        Drag(2, 0);
+        var expected = (string[])initial.Clone();
+        expected[Array.IndexOf(initial, filtered[0])] = filtered[2];
+        expected[Array.IndexOf(initial, filtered[1])] = filtered[0];
+        expected[Array.IndexOf(initial, filtered[2])] = filtered[1];
+        if (!CliIds().SequenceEqual(expected)) throw new Exception("Filtered reorder changed hidden slots");
+        if (All<FrameworkElement>(root).Any(element => element.ToolTip != null)) throw new Exception("Tooltip after drag");
+        Click(All<Button>(header).Single(b => Equals(AutomationProperties.GetName(b), "任务筛选")));
         Pump();
-        Click(All<Button>(popup.Child).Single(b => Equals(b.ToolTip, "全部任务")));
+        Click(All<Button>(popup.Child).Single(b => Equals(AutomationProperties.GetName(b), "全部任务")));
         Pump();
         var line = (Grid)rows.Children[0];
         var id = (string)line.Tag;
         Click(line.Children.OfType<Button>().Single(b => Grid.GetColumn(b) == 4));
         Pump();
         if (!popup.IsOpen) throw new Exception("No deadline menu");
+        if (All<FrameworkElement>(popup.Child).Any(element => element.ToolTip != null)) throw new Exception("Deadline tooltip");
         var date = All<TextBox>(popup.Child).Single();
         date.Text = "2028-01-02 13:45";
-        Click(All<Button>(popup.Child).Single(b => Equals(b.ToolTip, "保存")));
+        Click(All<Button>(popup.Child).Single(b => Equals(AutomationProperties.GetName(b), "保存")));
         Pump();
         if (!Run("task", "show", id).Contains("2028-01-02T13:45")) throw new Exception("Inline deadline");
-        Click(All<Button>(header).Single(b => Equals(b.ToolTip, "新建任务 · N")));
+        Click(All<Button>(header).Single(b => Equals(AutomationProperties.GetName(b), "新建任务 · N")));
         Pump();
         var input = All<TextBox>(header).Single();
         if (window.CanDragFrom(input, out _)) throw new Exception("Input intercepted by drag");
@@ -159,14 +209,14 @@ class Checks
             throw new Exception("Restore lost window state");
         Click(Control("PinWindow"));
         if (window.Topmost) throw new Exception("Unpin failed");
-        Click(All<Button>(header).Single(b => Equals(b.ToolTip, "确定")));
+        Click(All<Button>(header).Single(b => Equals(AutomationProperties.GetName(b), "确定")));
         Pump();
         if (!store.Snapshot().Tasks.Any(t => t.Title == "测试快捷添加")) throw new Exception("Quick add");
         CheckQuotaRefresh();
         window.Hide();
         Console.WriteLine(home.FullName);
         Invoke("Quit");
-        Console.WriteLine("Native rendering, sizing, drag hit tests, filtering, pin sync, close to tray, restore, inline deadlines, quick add and quota refresh passed.");
+        Console.WriteLine("Native rendering, sizing, no tooltips, drag capture, cancellation, filtered reorder, pin sync, close to tray, restore, inline deadlines, quick add and quota refresh passed.");
 
         void CheckQuotaRefresh()
         {

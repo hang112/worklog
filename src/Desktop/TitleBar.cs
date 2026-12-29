@@ -59,7 +59,6 @@ internal sealed partial class MainWindow
         pinButton.Content = pin;
         pinButton.Background = Topmost ? B("#463028") : Brushes.Transparent;
         string label = Topmost ? "取消置顶" : "窗口置顶";
-        pinButton.ToolTip = label;
         AutomationProperties.SetName(pinButton, label);
     }
 
@@ -72,7 +71,7 @@ internal sealed partial class MainWindow
         if (view == "all")
         {
             var mark = Mark("w", "#E7622F", 20);
-            mark.ToolTip = "Worklog · 拖动窗口";
+            AutomationProperties.SetName(mark, "Worklog · 拖动窗口");
             mark.Cursor = Cursors.SizeAll;
             left.Children.Add(Gap(mark, r: 5));
         }
@@ -97,15 +96,15 @@ internal sealed partial class MainWindow
         left.Children.Add(Gap(Btn(Mark("plus", "#E96A39", 21), "新建任务 · N", QuickAdd, 26, 26), 4));
         Place(tools, 0, left);
 
-        var actions = new (string Icon, string Tip, Action Run)[] {
+        var actions = new (string Icon, string Label, Action Run)[] {
             ("search", "搜索 · Ctrl K", () => Input(false)),
             ("notes", "便签 · B 新建", () => Editors.Notes(this, store)),
             ("logs", "工作日志 · L 记录", () => Editors.Logs(this, store)),
             ("more", "更多", More)
         };
         int column = 1;
-        foreach (var (glyph, tip, run) in actions)
-            Place(tools, column++, Btn(Glyph(glyph, "#B3B5C1"), tip, () => ActionSafe(run), 25, 26));
+        foreach (var (glyph, label, run) in actions)
+            Place(tools, column++, Btn(Glyph(glyph, "#B3B5C1"), label, () => ActionSafe(run), 25, 26));
         headerContent.Child = tools;
     }
 
