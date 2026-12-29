@@ -1,0 +1,12 @@
+**/bin/
+**/obj/
+dist/
+artifacts/
+*.user
+.vs/
+__pycache__/
+*.sqlite*
+*.db*
+*.log
+*.zip
+*.bak
