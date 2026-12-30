@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Worklog · 铃声试听</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#17181c;color:#eceef3;font:14px/1.5 'Segoe UI','Microsoft YaHei UI',sans-serif;color-scheme:dark}
+main{width:min(492px,100% - 36px);margin:clamp(24px,12vh,120px) auto 32px}
+header,footer,.vol,button{display:flex;align-items:center}
+header{gap:9px;margin-bottom:21px}h1{font-size:17px;margin:0;font-weight:600}
+button{font:inherit;cursor:pointer;background:transparent;border:none;color:inherit;padding:0}
+button:focus-visible{outline:2px solid #ff895e;outline-offset:-2px;border-radius:9px}
+#all{gap:6px;margin-left:auto;border-radius:7px;background:#432f2a;color:#ff976f;padding:6px 11px;font-weight:600;font-size:13px}
+#all:hover{background:#56372e}
+svg{display:block;flex:none}
+#choices{border:1px solid #34363d;border-radius:14px;overflow:hidden;background:#212227;box-shadow:0 12px 35px #0002}
+.track{width:100%;height:67px;gap:14px;padding:0 19px;position:relative}
+.track+.track:before{content:'';position:absolute;left:18px;right:18px;top:0;height:1px;background:#303239}
+.track:hover{background:#292b32}.track.on{background:#302725;color:#ff9269}
+.track .play{display:grid;place-content:center;border-radius:50%;width:31px;height:31px;color:#ff895e;background:#422f2a;flex:none}
+.track.on .play{color:#251d1c;background:#ff895e}
+.track .label{font-size:14px;font-weight:500;white-space:nowrap}
+.track .wave{height:34px;min-width:10px;width:auto;flex:1;color:#5c606c}
+.track:hover .wave{color:#777b87}
+.track .played{color:#ff986f}
+small{font-size:12px;font-variant-numeric:tabular-nums;color:#a3a8b6}
+footer{margin:17px 2px;justify-content:space-between;color:#a3a8b6;font-size:12px}
+.vol{gap:7px}input{width:87px;accent-color:#ff895e;cursor:pointer;height:5px}
+#status{color:#ffad92}#status:empty{display:none}
+@media(max-width:399px){.track{gap:11px;padding:0 13px}.track .play{width:27px;height:27px}}
+</style>
+<main>
+<header><svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 128 128"><defs><linearGradient id="p" x1="0.24" y1="0.02" x2="0.52" y2="0.96"><stop stop-color="#FF902B"/><stop offset="1" stop-color="#F34713"/></linearGradient><linearGradient id="j" x1="0" y1="0" x2="0.7" y2="1"><stop stop-color="#FFCA5B"/><stop offset="1" stop-color="#FF9121"/></linearGradient><linearGradient id="z" x1="0.4" y1="0" x2="0.7" y2="1"><stop stop-color="#F7510E"/><stop offset="1" stop-color="#DE320A"/></linearGradient></defs><g transform="rotate(-35 64 64)"><rect x="5" y="27" width="74" height="74" rx="23" fill="url(#j)"/><rect x="49" y="27" width="74" height="74" rx="23" fill="url(#p)"/><path fill="url(#z)" d="M64 28.436 A23 23 0 0 1 79 50V78A23 23 0 0 1 64 99.564A23 23 0 0 1 49 78V50A23 23 0 0 1 64 28.436Z" /></g></svg><h1>铃声试听</h1><button id="all"></button></header>
+<section id="choices"></section>
+<footer><span>Worklog · 原创提示音</span><label class="vol"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4 6 9H3v6h3l5 5zM15 9q3 3 0 6M18 5q7 7 0 14"/></svg><input type="range" value="65" min="0" max="100" aria-label="试听音量"></label></footer>
+<p id="status" role="status"></p>
+</main>
+<script>
+const list=[{"name": "白玉", "file": "01-jade.wav", "wave": [71, 100, 85, 72, 65, 58, 53, 51, 53, 53, 56, 57, 55, 54, 51, 48, 45, 42, 39, 38, 36, 34, 32, 31, 30, 29, 28, 26, 25, 23, 22, 20, 19, 18, 17, 16, 16, 15, 15, 14, 13, 12, 11, 11, 10, 10, 9, 9, 8, 8, 7, 7, 7, 6, 6, 6, 5, 5, 4, 3, 2, 1], "secs": 1.98}, {"name": "枫木", "file": "02-maple.wav", "wave": [28, 100, 94, 89, 87, 82, 76, 71, 64, 58, 71, 92, 85, 76, 71, 69, 66, 61, 56, 51, 46, 43, 41, 38, 34, 31, 28, 25, 22, 20, 19, 17, 15, 14, 12, 11, 11, 10, 9, 8, 7, 7, 6, 6, 6, 5, 5, 4, 4, 3, 3, 3, 3, 2, 2, 2, 1, 1, 1, 1, 0, 0], "secs": 1.2}, {"name": "气泡", "file": "03-bubble.wav", "wave": [0, 85, 100, 90, 79, 70, 56, 57, 57, 78, 69, 62, 54, 46, 44, 39, 33, 30, 28, 25, 21, 21, 19, 19, 19, 15, 12, 13, 11, 10, 9, 8, 7, 7, 5, 5, 5, 5, 4, 4, 4, 4, 4, 3, 2, 2, 3, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0], "secs": 1.33}, {"name": "薄雾", "file": "04-mist.wav", "wave": [28, 67, 89, 100, 99, 99, 100, 95, 88, 79, 74, 73, 71, 68, 61, 56, 55, 54, 53, 51, 48, 47, 47, 45, 42, 39, 36, 33, 31, 28, 25, 23, 22, 22, 22, 21, 20, 20, 19, 19, 18, 17, 17, 16, 15, 14, 13, 12, 11, 10, 10, 9, 8, 8, 7, 7, 6, 6, 5, 4, 3, 1], "secs": 2.39}, {"name": "风铃", "file": "05-wind.wav", "wave": [79, 99, 87, 77, 82, 78, 80, 75, 78, 100, 96, 91, 83, 77, 71, 62, 64, 65, 64, 60, 58, 56, 53, 47, 45, 40, 37, 36, 36, 35, 33, 31, 28, 25, 23, 22, 21, 20, 20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 11, 11, 10, 10, 9, 8, 8, 7, 7, 6, 6, 4, 3, 1], "secs": 2.63}, {"name": "暮钟", "file": "06-bronze.wav", "wave": [75, 100, 86, 68, 64, 68, 67, 68, 75, 70, 64, 61, 57, 51, 47, 47, 47, 45, 43, 41, 39, 37, 34, 32, 30, 29, 28, 27, 27, 26, 24, 23, 21, 20, 19, 18, 17, 17, 16, 15, 14, 14, 13, 12, 11, 11, 10, 10, 9, 9, 9, 8, 8, 7, 7, 6, 6, 6, 6, 5, 3, 1], "secs": 3.12}];
+const player=new Audio(), all=document.querySelector('#all'), section=document.querySelector('#choices'), statusLine=document.querySelector('#status'), volume=document.querySelector('input');
+const symbol=stop=>'<svg width="15" height="15" viewBox="0 0 20 20" fill="currentColor">'+(stop?'<rect x="4" y="4" width="12" height="12" rx="2"/>':'<path d="M5 3.9q0-1.3 1.3-.65L17 9.3q1.1.7 0 1.4L6.3 16.75Q5 17.4 5 16.1z"/>')+'</svg>';
+let current=-1, auto=false, frame, timer;
+const buttons=list.map((item,i)=>{
+ const b=document.createElement('button');
+ b.className='track';b.setAttribute('aria-label','试听'+item.name);
+ const wave=item.wave.map((v,j)=>{const h=Math.max(1,v*.155);return '<path d="M'+(j*4+1)+' '+(17-h)+'v'+2*h+'"/>'}).join('');
+ b.innerHTML='<span class="play"></span><span class="label">'+item.name+'</span><svg class="wave" viewBox="0 0 248 34" preserveAspectRatio="none" stroke-width="2" stroke-linecap="round" stroke="currentColor"><defs><clipPath id="clip'+i+'"><rect width="0" height="34"/></clipPath></defs><g>'+wave+'</g><g class="played" clip-path="url(#clip'+i+')">'+wave+'</g></svg><small>'+item.secs.toFixed(1)+' s</small>';
+ b.onclick=()=>current===i?stop():listen(i,false);
+ section.append(b);return b
+});
+function render(){
+ buttons.forEach((b,i)=>{
+   b.classList.toggle('on',current===i);b.setAttribute('aria-pressed',current===i);
+   b.querySelector('.play').innerHTML=symbol(current===i);
+   b.querySelector('.wave rect').setAttribute('width',0);
+ });
+ all.innerHTML=symbol(auto)+(auto?'停止':'全部试听')
+}
+function animate(){
+ if(current<0)return;
+ buttons[current].querySelector('.wave rect').setAttribute('width',248*player.currentTime/list[current].secs);
+ frame=requestAnimationFrame(animate)
+}
+function stop(){
+ clearTimeout(timer);cancelAnimationFrame(frame);player.pause();current=-1;auto=false;render()
+}
+function listen(i,sequence){
+ stop();statusLine.textContent='';current=i;auto=sequence;render();
+ player.src=list[i].file;
+ player.play().catch(e=>{if(e.name!=='AbortError'&&current===i){stop();statusLine.textContent='请在浏览器中打开，并保留同目录的 WAV 文件。'}});
+ animate()
+}
+all.onclick=()=>auto?stop():listen(0,true);
+volume.oninput=()=>player.volume=volume.value/100;volume.oninput();
+player.onended=()=>{
+ cancelAnimationFrame(frame);
+ if(auto&&current+1<list.length)timer=setTimeout(()=>listen(current+1,true),320);
+ else stop()
+};
+document.addEventListener('keydown',e=>{if(e.key==='Escape')stop()});
+render()
+</script></html>

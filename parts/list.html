@@ -6,6 +6,7 @@
 <meta name="color-scheme" content="dark">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Worklog · 任务列表</title>
+<link id="worklog-icon" rel="icon" type="image/svg+xml" href="/*LOGO*/">
 <style>/*STYLE*/</style>
 </head>
 <body>
@@ -16,6 +17,8 @@
  <div id="rows"></div>
 </main>
 <i id="scrollMark" aria-hidden="true" hidden></i>
+<button id="mt-return" type="button" aria-label="返回计时器草稿" tabindex="-1" onclick="miniClock.collapse()" hidden></button>
+<section id="mt-slot" aria-label="全部计时器" hidden><div id="mt-list"></div></section>
 <footer id="foot"><div id="timerBadge"></div><div id="quotaBadge"></div></footer>
 </div>
 <input id="restore" hidden type="file" accept=".json" onchange="restoreFile(this)">

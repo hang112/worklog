@@ -24,7 +24,8 @@ internal sealed partial class MainWindow
     };
     Grid? pendingRow;
     Point rowPress;
-    double grabOffset;
+    double grabOffset, dragOrigin, dragHeight, dragLimit;
+    double[] dragMidpoints = [];
     bool draggingTask;
     long dragRevision;
     int dragFrom, dragTo = -1;
@@ -76,7 +77,7 @@ internal sealed partial class MainWindow
         pendingRow = line;
         rowPress = point;
         dragFrom = rows.Children.IndexOf(line);
-        grabOffset = point.Y + scroll.VerticalOffset - dragFrom * TaskRowHeight;
+        grabOffset = point.Y + scroll.VerticalOffset;
         dragRevision = state.Revision;
     }
 
@@ -110,8 +111,28 @@ internal sealed partial class MainWindow
         scroll.Cursor = Cursors.SizeNS;
         scroll.ForceCursor = true;
         var row = pendingRow!;
+
+        // The source can occupy any gap in the remaining list. Cache the halfway
+        // points between those gaps before any of the rows start moving.
+        dragMidpoints = new double[rows.Children.Count - 1];
+        dragLimit = 0;
+        int slot = 0;
+        foreach (Grid item in rows.Children)
+        {
+            double height = item.ActualHeight > 0 ? item.ActualHeight : item.Height;
+            if (item == row)
+            {
+                dragOrigin = dragLimit;
+                dragHeight = height;
+                grabOffset -= dragOrigin;
+                continue;
+            }
+            dragMidpoints[slot++] = dragLimit + height / 2;
+            dragLimit += height;
+        }
         Panel.SetZIndex(row, 1);
         Grid.SetColumnSpan(dragSurface, row.ColumnDefinitions.Count);
+        Grid.SetRowSpan(dragSurface, Math.Max(1, row.RowDefinitions.Count));
         row.Children.Add(dragSurface);
         row.RenderTransform = new TranslateTransform();
     }
@@ -132,15 +153,19 @@ internal sealed partial class MainWindow
         dragSurface.Visibility = inside ? Visibility.Visible : Visibility.Hidden;
 
         // Keep the original grab point under the pointer and the entire row in view.
-        double origin = dragFrom * TaskRowHeight;
-        double last = Math.Min(rows.Children.Count * TaskRowHeight, scroll.VerticalOffset + scroll.ActualHeight);
+        double last = Math.Min(dragLimit, scroll.VerticalOffset + scroll.ActualHeight - dragHeight);
         double top = inside ? Math.Clamp(scroll.VerticalOffset + point.Y - grabOffset,
-            scroll.VerticalOffset, Math.Max(scroll.VerticalOffset, last - TaskRowHeight)) : origin;
-        ((TranslateTransform)pendingRow!.RenderTransform).Y = top - origin;
+            scroll.VerticalOffset, Math.Max(scroll.VerticalOffset, last)) : dragOrigin;
+        ((TranslateTransform)pendingRow!.RenderTransform).Y = top - dragOrigin;
 
         // Only the rows crossed since the last midpoint move. The underlying
         // collection stays in its original order until the drop is committed.
-        int target = inside ? (int)((top + TaskRowHeight / 2.0) / TaskRowHeight) : -1;
+        int target = -1;
+        if (inside)
+        {
+            int index = Array.BinarySearch(dragMidpoints, top);
+            target = index < 0 ? ~index : index + 1;
+        }
         if (target == dragTo) return;
         int previous = dragTo < 0 ? dragFrom : dragTo;
         int next = target < 0 ? dragFrom : target;
@@ -149,12 +174,13 @@ internal sealed partial class MainWindow
         {
             if (i == dragFrom) continue;
             int shift = i < dragFrom && i >= next ? 1 : i > dragFrom && i <= next ? -1 : 0;
-            SlideRow((Grid)rows.Children[i], shift * TaskRowHeight);
+            SlideRow((Grid)rows.Children[i], shift);
         }
     }
 
-    static void SlideRow(Grid row, int offset)
+    void SlideRow(Grid row, int shift)
     {
+        double offset = shift * dragHeight;
         if (row.RenderTransform is not TranslateTransform move)
             row.RenderTransform = move = new TranslateTransform();
         if ((double)move.GetAnimationBaseValue(TranslateTransform.YProperty) == offset) return;
@@ -175,6 +201,7 @@ internal sealed partial class MainWindow
         pendingRow = null;
         if (!draggingTask) return;
         draggingTask = false;
+        dragMidpoints = [];
         dragScroll.Stop();
         row!.Children.Remove(dragSurface);
         rows.IsHitTestVisible = true;

@@ -57,12 +57,94 @@ function moveTask(id,status){
 }
 function removeTask(id){ask('删除任务？','将删除「'+getTask(id).title+'」。已有日志和提醒会保留，并解除关联。',()=>{deleteTask(id);changed('任务已删除')})}
 
+const progressOrder=(a,b)=>b.createdAt-a.createdAt||Number(b.id.slice(1))-Number(a.id.slice(1));
+function taskLogs(id){
+ return db.logs.filter(l=>l.taskId===id&&l.kind==='manual').sort(progressOrder)
+}
+function progressEntry(log,compact=false){
+ const stamp=compact?(dayKey(log.createdAt)===dayKey()?hourMin(log.createdAt):dayKey(log.createdAt).slice(5)):fullDate(log.createdAt);
+ const action=log.completed?'撤销完成':'完成进展';
+ return `<div class="progress-entry" data-progress-id="${log.id}">
+ <div class="progress-label">
+ <button type="button" class="${compact?'ellipsis':'pre'}" title="${esc(log.text)}" onclick="editProgress(this,event)">${esc(log.text)}</button><time>${stamp}</time>
+ </div>
+ <button type="button" class="progress-check" aria-pressed="${!!log.completed}" aria-label="${action} · ${esc(log.text)}"
+ title="${action}" onclick="toggleProgress('${log.id}')">${icon('check',14)}</button>
+ </div>`
+}
+function editProgress(button,event){
+ const id=button.closest('.progress-entry').dataset.progressId;
+ const log=db.logs.find(l=>l.id===id&&l.kind==='manual'&&l.taskId);
+ if(!log)return;
+ const caret=event.detail&&document.caretPositionFromPoint?.(event.clientX,event.clientY);
+ const field=document.createElement('textarea');
+ field.className='progress-editor';
+ field.rows=1;
+ field.setAttribute('aria-label','修改进展描述');
+ field.value=log.text;
+ const original=field.value;
+ button.hidden=true;
+ button.after(field);
+ field.oncontextmenu=e=>e.stopPropagation();
+ field.onkeydown=e=>{
+  e.stopPropagation();
+  if(e.isComposing||e.keyCode===229)return;
+  if(e.key==='Escape'||(e.key==='Enter'&&!e.shiftKey)){
+   e.preventDefault();
+   if(e.key==='Escape')field.value=original;
+   field.blur();
+   button.focus({preventScroll:true})
+  }
+ };
+ field.onblur=()=>{
+  const text=field.value.trim();
+  field.remove();
+  button.hidden=false;
+  if(!text||field.value===original||text===log.text)return;
+  log.text=text;log.updatedAt=Date.now();
+  persist();
+  // Keep the pending click target and any open task draft intact.
+  for(const row of document.querySelectorAll(`[data-progress-id="${id}"]`)){
+   const label=row.querySelector('.progress-label button'),check=row.querySelector('.progress-check');
+   label.textContent=label.title=text;
+   check.setAttribute('aria-label',check.title+' · '+text)
+  }
+ };
+ field.focus({preventScroll:true});
+ const offset=caret?.offsetNode===button.firstChild?caret.offset:original.length;
+ field.setSelectionRange(offset,offset)
+}
+function toggleProgress(id){
+ const log=db.logs.find(l=>l.id===id&&l.kind==='manual'&&l.taskId);
+ if(!log)return;
+ log.completed=!log.completed;
+ log.updatedAt=Date.now();
+ persist();
+ // Keep the same detail row, keyboard focus and unsaved task fields.
+ const check=document.querySelector(`#progressEntries [data-progress-id="${id}"] .progress-check`);
+ if(check){
+  check.setAttribute('aria-pressed',String(log.completed));
+  check.title=log.completed?'撤销完成':'完成进展';
+  check.setAttribute('aria-label',check.title+' · '+log.text)
+ }
+ if(typeof renderRows==='function')renderRows();
+ else render()
+}
+function taskProgress(id){
+ const entries=taskLogs(id);
+ return `<section class="task-progress">
+ <div id="progressEntries"><strong>${entries.length?'任务进展':'暂无进展'}</strong>
+ ${entries.map(l=>progressEntry(l)).join('')}</div>
+ <textarea id="follow" aria-label="记进展" class="control" placeholder="写下进展，随任务一起保存"></textarea>
+ </section>`
+}
 function taskForm(id='',status='todo',fromNote=''){
  const t=getTask(id),n=db.notes.find(a=>a.id===fromNote);
  const s=t?.status||status;
  const defDue=dateTab==='today'&&page==='board'?dayKey()+'T18:00':'';
  modal('task',t?'任务详情 · '+id:'新建任务',`<div class="fields">
  <label class="field">任务名称<input class="control" maxlength="160" id="taskTitle" required ${t?'':'autofocus'} placeholder="要完成什么？" value="${esc(t?.title||n?.title||n?.text?.split('\n')[0].slice(0,45)||'')}"></label>
+ ${t?taskProgress(id):''}
  <label class="field">简要说明<textarea class="control" id="description" placeholder="补充背景、对接人或下一步行动…">${esc(t?.description??n?.text??'')}</textarea></label>
  <div class="fields two">
  <label class="field">状态<select class="control" id="status" onchange="syncProgress(true)">${options(stateNames,s)}</select></label>
@@ -72,9 +154,7 @@ function taskForm(id='',status='todo',fromNote=''){
  <div class="field"><div class="between">完成进度<div class="row"><input id="progressNum" aria-label="进度百分比" class="control" style="width:70px;height:30px" type="number" min="0" max="100" value="${t?.progress||0}" oninput="syncProgress(false,this)">%</div></div>
  <input aria-label="进度" type="range" id="progress" value="${t?.progress||0}" min="0" max="100" oninput="syncProgress(false,this)"></div>
  </div>
- ${t?`<div class="divider"></div><div class="between"><h3>跟进记录</h3><button type="button" class="btn small" onclick="if(saveTaskForm('${id}',true))taskTimer('${id}')">${icon('alarm-clock',14)}设提醒</button></div>
- <textarea id="follow" class="control" style="margin-top:12px" placeholder="补充进展，保存时一并记入工作日志"></textarea>
- <div class="follow-list">${taskLogs(id).map(l=>`<div><small>${fullDate(l.createdAt)} · ${l.kind==='auto'?'任务动态':'手动记录'}</small><p class="pre">${esc(l.text)}</p></div>`).join('')||'<small class="muted">暂无记录</small>'}</div>`:''}`,
+ ${t?`<div class="divider"></div><button type="button" class="btn small" onclick="if(saveTaskForm('${id}',true))taskTimer('${id}')">${icon('alarm-clock',14)}保存并设提醒</button>`:''}`,
  `${t?`<button type="button" title="删除任务" class="icon-btn danger" onclick="removeTask('${id}')">${icon('trash-2',17)}</button>
  <button type="button" class="btn plain" onclick="${s==='done'?`reopen('${id}')`:`$('status').value='done';syncProgress(true);$('taskTitle').form.requestSubmit()`}">${icon(s==='done'?'archive-restore':'circle-check',16)}${s==='done'?'重新打开':'完结'}</button><div class="grow"></div>`:''}${okButtons(t?'保存':'创建任务')}`,t?'drawer':'wide',`saveTaskForm('${id}')`);
  $('progress').dataset.prev=t?.prevProgress||0
@@ -105,7 +185,7 @@ function saveTaskForm(id,quiet=false){
 function logForm(id='',taskId=''){
  const l=db.logs.find(v=>v.id===id);
  if(l?.kind==='auto'){modal('view-log','任务动态',`<small class="muted">${fullDate(l.createdAt)}</small><p class="pre">${esc(l.text)}</p>`,l.taskId?`<button class="btn" onclick="taskForm('${l.taskId}')">查看关联任务</button>`:'');return}
- modal('log',l?'编辑日志':'记工作日志',`<div class="fields">
+ modal('log',l?'编辑日志':taskId?'记进展':'记工作日志',`<div class="fields">
  <label class="field">记录内容<textarea required autofocus class="control" id="logText" style="height:160px" placeholder="记录今天的进展或下一步行动…">${esc(l?.text)}</textarea></label>
  <label class="field">关联任务<select id="logLink" class="control"><option value="">不关联任务</option>${options(Object.fromEntries(db.tasks.map(t=>[t.id,t.id+' · '+t.title])),l?.taskId??taskId)}</select></label>
  <label class="field">记录时间<input required class="control" type="datetime-local" id="logTime" value="${dateInput(l?.createdAt||Date.now())}"></label></div>`,okButtons(),' ',`saveLog('${id}')`)
@@ -114,9 +194,9 @@ function saveLog(id){
  const l=db.logs.find(t=>t.id===id),text=$('logText').value.trim(),taskId=$('logLink').value,rawTime=$('logTime').value,createdAt=l&&dateInput(l.createdAt)===rawTime?l.createdAt:rawTime===dateInput(Date.now())?Date.now():Date.parse(rawTime);
  if(!text)return toast('请填写记录内容');
  if(!Number.isFinite(createdAt)||createdAt<0)return toast('请选择有效时间');
- if(l)Object.assign(l,{taskId,text,createdAt,updatedAt:Date.now()});else addLog(text,taskId,'manual',createdAt);
+ if(l)Object.assign(l,{taskId,text,createdAt,completed:!!taskId&&l.completed,updatedAt:Date.now()});else addLog(text,taskId,'manual',createdAt);
  logKind='all';if(!visibleLogs().some(a=>a.createdAt===createdAt)){logRange='date';logDate=dayKey(createdAt)}
- changed('日志已保存')
+ changed(taskId?'进展已保存':'日志已保存')
 }
 function removeLog(id){ask('删除这条日志？','关联任务不受影响。',()=>{db.logs=db.logs.filter(l=>l.id!==id);changed('日志已删除')})}
 

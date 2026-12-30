@@ -1,10 +1,12 @@
 using System;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using static Worklog.Desktop.Ui;
 
@@ -51,9 +53,21 @@ internal sealed partial class MainWindow
         root.PreviewMouseLeftButtonUp += (_, _) => buttonPress = null;
     }
 
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
+    static extern int GetWindowLong(nint hwnd, int index);
+
     void SyncPin()
     {
+        const int GWL_EXSTYLE = -20, WS_EX_TOPMOST = 8;
         Topmost = state.Config.Topmost;
+        // A background pin can leave WPF's property set without moving the native window
+        // (and its owned companion) to the topmost band. Reapply once on a mismatch.
+        if (Topmost && IsVisible && WindowState == WindowState.Normal &&
+            (GetWindowLong(new WindowInteropHelper(this).Handle, GWL_EXSTYLE) & WS_EX_TOPMOST) == 0)
+        {
+            Topmost = false;
+            Topmost = true;
+        }
         var pin = Glyph("pin", Topmost ? Accent : "#B4B8C4", 16);
         if (!Topmost)
         {
@@ -69,14 +83,14 @@ internal sealed partial class MainWindow
     void DrawHeader()
     {
         editing = false; query = "";
-        var tools = GridOf(-1, 26, 26, 26, 26);
+        var tools = GridOf(-1, 26, 26, 26);
         var left = Row();
         left.HorizontalAlignment = HorizontalAlignment.Left;
         if (view == "all")
         {
-            var mark = Mark("w", "#E7622F", 20);
+            var mark = new Image { Source = Icon, Width = 20, Height = 20, Cursor = Cursors.SizeAll };
+            RenderOptions.SetBitmapScalingMode(mark, BitmapScalingMode.HighQuality);
             AutomationProperties.SetName(mark, "Worklog · 拖动窗口");
-            mark.Cursor = Cursors.SizeAll;
             left.Children.Add(Gap(mark, r: 5));
         }
         count = Text("0", 11, view == "all" ? "#C9CDD7" : Accent, true);
@@ -103,7 +117,6 @@ internal sealed partial class MainWindow
         var actions = new (string Icon, string Label, Action Run)[] {
             ("search", "搜索 · Ctrl K", () => Input(false)),
             ("notes", "便签 · B 新建", () => Editors.Notes(this, store)),
-            ("logs", "工作日志 · L 记录", () => Editors.Logs(this, store)),
             ("more", "更多", More)
         };
         int column = 1;
@@ -140,7 +153,7 @@ internal sealed partial class MainWindow
             buttonPress = e.GetPosition(this);
             return;
         }
-        if (Keyboard.FocusedElement is ButtonBase) root.Focus();
+        if (Keyboard.FocusedElement is ButtonBase or ProgressRow.Editor) root.Focus();
         e.Handled = true;
         MoveWindow();
     }
@@ -164,6 +177,7 @@ internal sealed partial class MainWindow
         popup.IsOpen = false;
         if (Mouse.LeftButton != MouseButtonState.Pressed) return;
         DragMove();
+        Fit();
         try { File.WriteAllText(coords, $"{(int)Left},{(int)Top}"); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Warn(ex); }
     }

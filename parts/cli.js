@@ -4,10 +4,10 @@ function simulateCLI(line) {
     throw Object.assign(new Error(message), {cliCode: code});
   };
   const usage = {
-    task: 'list [--status active|all|todo|doing|waiting|tracking|done] [--priority P1] [--project 名称] [--due today|overdue|日期] [--query 文字] | show ID | add --title 标题 [--description 说明] [--priority P1] [--status doing] [--project 名称] [--progress 30] [--due 2026-12-31T18:00] | update ID 同前 | done ID | reopen ID | delete ID --yes',
-    log: 'list [--task ID] [--date YYYY-MM-DD] [--query 文字] | show ID | add --text 正文 [--task ID] | update ID [--text 正文] [--task ID] | delete ID --yes',
+    task: 'list [--status active|all|todo|doing|done] [--priority P1] [--project 名称] [--due today|overdue|日期] [--query 文字] | show ID | add --title 标题 [--description 说明] [--priority P1] [--status doing] [--project 名称] [--progress 30] [--due 2026-12-31T18:00] | update ID 同前 | done ID | reopen ID | delete ID --yes',
+    log: 'list [--task ID] [--date YYYY-MM-DD] [--query 文字] | show ID | add --text 正文 [--task ID] | update ID [--text 正文] [--task ID] [--completed true|false] | delete ID --yes',
     note: 'list [--query 文字] [--pinned true|false] | show ID | add [--title 标题] [--text 正文] [--pinned true|false] [--color yellow|green|blue|pink|purple] | update ID 同前 | to-task ID [--title 标题] | delete ID --yes',
-    timer: 'list [--task ID] [--status running|paused|finished] | show ID | add [--title 标题] (--seconds 600 | --at 2026-12-31T18:00) [--task ID] | update ID [--title 标题] [--task ID] [--seconds 600 | --at 时间] | pause ID | resume ID | snooze ID | dismiss ID | delete ID --yes',
+    timer: 'list [--task ID] [--status running|paused|finished] | show ID | add [--title 标题] (--seconds 600 | --at 2026-12-31T18:00) [--task ID] [--tone dawn|brook|sky|none] | update ID [--title 标题] [--task ID] [--seconds 600 | --at 时间] [--tone 铃声] | pause ID | resume ID | snooze ID | dismiss ID | delete ID --yes',
     quota: 'list [--all] | show ID | select ID,ID | select --clear | refresh（仅示例）',
     config: 'get [priority|autoLog|sound|notify] | set priority P2 | set autoLog|sound|notify true|false'
   };
@@ -71,7 +71,7 @@ function simulateCLI(line) {
     };
     const bool = v => oneOf(v, ['true', 'false'], '布尔值') === 'true';
     const priority = v => oneOf(v, ['P0', 'P1', 'P2', 'P3'], 'priority');
-    const statuses = ['todo', 'doing', 'waiting', 'tracking', 'done'];
+    const statuses = Object.keys(stateNames);
     if (group === 'config') {
       if (action === 'get' && args.length === 2) { check(2); return {...db.config}; }
       if (!['set', 'get'].includes(action)) fail(usage.config);
@@ -180,7 +180,7 @@ function simulateCLI(line) {
       if (current.status !== 'finished') fail('提醒尚未到期', 'INVALID_STATE');
       if (action === 'dismiss') { current.notice = false; return current; }
       if (!current.notice) fail('提醒已经处理', 'INVALID_STATE');
-      const next = {...current, id:newId('R'), mode:'countdown', duration:300000, remaining:300000,
+      const next = {...current, id:newId('R'), mode:'countdown', tone:timerTone(current), snoozedAlarm:isAlarmNotice(current), duration:300000, remaining:300000,
         endAt:now+300000, createdAt:now, finishedAt:0, status:'running', notice:false};
       current.notice = false;
       items.unshift(next);
@@ -200,7 +200,7 @@ function simulateCLI(line) {
 
     const fields = {
       task:'title description project priority status progress due',
-      log:'task text', note:'title text color pinned', timer:'title task seconds at'
+      log:creating?'task text':'task text completed', note:'title text color pinned', timer:'title task seconds at tone'
     };
     check(creating ? 2 : 3, fields[group]);
     if (!creating && !Object.keys(opt).some(k => k !== 'json')) fail('请指定要修改的字段');
@@ -219,7 +219,10 @@ function simulateCLI(line) {
     if (group === 'log') {
       if ('text' in opt || creating) opt.text = required(opt.text, '--text');
       if (creating) return addLog(opt.text, opt.task || '');
-      return Object.assign(current, {text:opt.text ?? current.text, taskId:opt.task ?? current.taskId, updatedAt:now});
+      const taskId = opt.task ?? current.taskId;
+      if ('completed' in opt && (!taskId || current.kind !== 'manual')) fail('仅能标记关联任务的手动进展');
+      const completed = 'completed' in opt ? bool(opt.completed) : !!taskId && current.completed;
+      return Object.assign(current, {text:opt.text ?? current.text, taskId, completed, updatedAt:now});
     }
     if (group === 'note') {
       const note = {title:'', text:'', color:'yellow', pinned:false, ...current, ...opt, updatedAt:now};
@@ -233,7 +236,7 @@ function simulateCLI(line) {
     }
     const taskId = opt.task ?? current?.taskId ?? '';
     const title = (opt.title ?? current?.title)?.trim() || db.tasks.find(t => t.id === taskId)?.title ||
-      (('at' in opt || current?.mode === 'alarm') ? '定时提醒' : '倒计时');
+      (('at' in opt || current?.mode === 'alarm') ? '闹钟' : '倒计时');
     const timer = {...current, title, taskId};
     if ('seconds' in opt && 'at' in opt) fail('--seconds 与 --at 只能选一个');
     if (creating || 'seconds' in opt || 'at' in opt) {
@@ -242,15 +245,18 @@ function simulateCLI(line) {
       const endAt = alarm ? +new Date(date(opt.at)) : now + opt.seconds * 1000;
       if (endAt <= now) fail('提醒时间必须晚于当前时间');
       Object.assign(timer, {mode:alarm ? 'alarm' : 'countdown', endAt, remaining:endAt-now, duration:endAt-now,
-        status:'running', finishedAt:0, notice:false});
+        status:'running', finishedAt:0, notice:false, snoozedAlarm:false});
     }
+    timer.tone='tone' in opt ? oneOf(opt.tone,Object.keys(timerTones),'tone') : timerTone(timer);
     if (!creating) return Object.assign(current, timer);
     Object.assign(timer, {id:newId('R'), createdAt:now});
     db.timers.unshift(timer);
     return timer;
   }
   try {
-    return {ok:true, data:execute()};
+    const data=execute();
+    if (typeof miniClock !== 'undefined') miniClock.afterCommand();
+    return {ok:true, data};
   } catch (err) {
     return {ok:false, error:{code:err.cliCode || 'INTERNAL_ERROR', message:err.cliCode ? err.message : '命令执行失败，请检查原型数据'}};
   }

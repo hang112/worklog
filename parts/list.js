@@ -4,7 +4,6 @@ let order='priority',direction=1,query='',searchOpen=false;
 const getTask=id=>db.tasks.find(t=>t.id===id);
 const projects=()=>[...new Set(db.tasks.map(t=>t.project).filter(Boolean))];
 const visibleLogs=()=>db.logs.slice().sort((a,b)=>b.createdAt-a.createdAt);
-const taskLogs=id=>visibleLogs().filter(l=>l.taskId===id);
 const isLate=t=>t.status!=='done'&&t.due&&Date.parse(t.due)<Date.now();
 const viewNames={all:'当前任务',today:'今日截止',late:'已逾期',...stateNames};
 function matchesView(t,view){
@@ -24,12 +23,11 @@ function currentList(){
 }
 function smallBtn(name,title,action){return `<button type="button" class="icon-btn" title="${title}" aria-label="${title}" onclick="${action}">${icon(name,17)}</button>`}
 function render(){
- $('bar').innerHTML=`<svg class="mark" viewBox="0 0 32 32" aria-label="Worklog"><rect width="32" height="32" rx="9" fill="#e7622f"/><path d="m6.6 10.5 4.7 11.2L16 10.9l4.8 10.8 4.6-11.2" fill="none" stroke="white" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+ $('bar').innerHTML=`<img class="mark" src="${$('worklog-icon').href}" alt="Worklog" width="20" height="20" draggable="false">
  <button class="view row" title="查看其他任务" onclick="viewMenu(this)">${viewNames[dateTab]} <b id="total"></b>${icon('chevron-down',16)}</button>
  <div class="grow"></div>
  ${searchOpen?`<div class="row find">${icon('search',16)}<input autofocus aria-label="搜索任务" id="find" placeholder="搜索任务" value="${esc(query)}" oninput="query=this.value.trim();renderRows()">${smallBtn('x','关闭搜索','toggleSearch()')}</div>`:smallBtn('search','搜索任务 · Ctrl K','toggleSearch()')}
  ${smallBtn('sticky-note','便签 · B','notesPopup(this)')}
- ${smallBtn('notebook-text','工作日志 · L','logsPopup(this)')}
  ${smallBtn('ellipsis','更多','moreTools(this)')}
  <i class="sep"></i><button class="btn primary create" onclick="newTask()" title="新建任务 · N">${icon('plus',17)}<span>新建</span></button>`;
  renderRows();renderFooter()
@@ -68,12 +66,19 @@ function setView(key){
 function sortByColumn(key){direction=key===order?-direction:1;order=key;renderRows()}
 function renderRows(){
  const tasks=currentList();$('total').textContent=tasks.length;
- const active=db.tasks.filter(t=>t.status!=='done').length;
- $('widget').style.setProperty('--rows',Math.min(15,Math.max(10,active)));
-
-
-
- $('rows').innerHTML=tasks.map(listRow).join('')+(tasks.length?'':`<div class="empty">${icon('circle-check',26)}${query?'没有匹配的任务':'暂无任务'}</div>`)
+ const updates=new Map();
+ for(const log of db.logs){
+  if(log.kind!=='manual'||!log.taskId)continue;
+  if(!updates.has(log.taskId))updates.set(log.taskId,[]);
+  updates.get(log.taskId).push(log)
+ }
+ let height=0;
+ for(const t of db.tasks)if(t.status!=='done'){
+  const n=updates.get(t.id)?.length;
+  height+=n?28+20*n:32
+ }
+ $('widget').style.setProperty('--list-height',Math.min(480,Math.max(320,height))+'px');
+ $('rows').innerHTML=tasks.map(t=>listRow(t,updates.get(t.id))).join('')+(tasks.length?'':`<div class="empty">${icon('circle-check',26)}${query?'没有匹配的任务':'暂无任务'}</div>`)
  syncScrollMark()
 }
 function syncScrollMark(){
@@ -85,7 +90,7 @@ function syncScrollMark(){
   mark.style.transform=`translateY(${main.scrollTop*scale}px)`
  }
 }
-function listRow(t){
+function listRow(t,updates=[]){
  const done=t.status==='done',id=t.id;
  const at=done?t.completedAt:t.due;
  const date=!at?'—':dayKey(at)===dayKey()?hourMin(at):dayKey(at)===offsetDay(1)?'明天':dayKey(at)===offsetDay(-1)?'昨天':dayKey(at).slice(5,7)+'/'+dayKey(at).slice(8,10);
@@ -97,6 +102,7 @@ function listRow(t){
  <button class="pace row" title="${stateNames[t.status]} · 调整进度" aria-label="调整进度 ${t.progress}%" onclick="adjust(this,'${id}')"><i><b style="width:${t.progress}%"></b></i><span>${t.progress}%</span></button>
  <button class="when ${isLate(t)?'overdue':!done&&t.due.startsWith(dayKey())?'today':''}" title="${done?fullDate(t.completedAt):t.due?fullDate(t.due):'设置截止时间'}" onclick="${done?`taskForm('${id}')`:`deadline(this,'${id}')`}">${date}</button>
  ${smallBtn('ellipsis','任务操作',`rowMenu(this,'${id}')`)}
+ ${updates.sort(progressOrder).map(l=>progressEntry(l,true)).join('')}
  </div>`
 }
 function pick(anchor,id,key){
@@ -138,7 +144,7 @@ function logsPopup(a){
  popup(a,`<div class="between pop-title">工作日志 ${smallBtn('plus','记日志','logForm()')}</div><div class="mini-items">${logs||item('记日志','plus','logForm()')}</div>`,355)
 }
 function moreTools(a){
- popup(a,item('排序','arrow-up-down',`orderMenu(document.querySelector('[title=更多]'))`)+item('已完结','circle-check',`setView('done')`)+item('CLI 模拟器','square-terminal','miniCLI()')+item('导出备份','download','backup()')+item('导入备份','upload',`$('restore').click()`)+'<hr>'+item('快捷键','keyboard','keysHelp()'))
+ popup(a,item('排序','arrow-up-down',`orderMenu(document.querySelector('[title=更多]'))`)+item('已完结','circle-check',`setView('done')`)+item('工作日志','notebook-text',`logsPopup(document.querySelector('[title=更多]'))`)+item('CLI 模拟器','square-terminal','miniCLI()')+item('导出备份','download','backup()')+item('导入备份','upload',`$('restore').click()`)+'<hr>'+item('快捷键','keyboard','keysHelp()'))
 }
 function miniCLI(){
  modal('cli','CLI 模拟器',`<pre class="pre" id="answer">worklog --help</pre><form class="row" onsubmit="event.preventDefault();executeLine()"><input class="control" id="cmd" aria-label="输入命令" autofocus value="worklog task list --json"><button class="btn primary">执行</button></form>`,'','wide')
@@ -180,35 +186,29 @@ function toggleAccount(id,checked){
  db.selectedAccounts=checked?[...db.selectedAccounts,id]:db.selectedAccounts.filter(n=>n!==id);
  persist();renderFooter()
 }
-function updateTime(){
- document.querySelectorAll('#timerBadge time').forEach(el=>{
-  const t=db.timers.find(t=>t.id===el.dataset.id);if(!t)return;
-  const s=Math.max(0,Math.ceil((t.status==='running'?t.endAt-Date.now():t.remaining)/1000));
-  const str=(s>=3600?pad(Math.floor(s/3600))+':':'')+pad(Math.floor(s/60)%60)+':'+pad(s%60);
-  if(el.textContent!==str)el.textContent=str
- })
-}
 function renderFooter(){
- const running=db.timers.filter(t=>t.status!=='finished').sort((a,b)=>(a.status==='paused')-(b.status==='paused')||a.endAt-b.endAt);
- const visible=1;
- $('timerBadge').innerHTML=running.length?running.slice(0,visible).map(t=>`<div class="tiny-clock row ${t.status}">
- <button class="row clock-link" title="${esc(t.title)}" onclick="openTimers($('timerBadge'))">${icon(t.mode==='alarm'?'alarm-clock':'timer',15)}<time data-id="${t.id}"></time></button>
- ${t.mode==='countdown'?smallBtn(t.status==='paused'?'play':'pause',t.status==='paused'?'继续':'暂停',`miniClock.change('${t.status==='paused'?'resume':'pause'}','${t.id}')`):''}</div>`).join('')+(running.length>visible?`<button class="muted" onclick="openTimers($('timerBadge'))">+${running.length-visible}</button>`:''):`<button class="clock-link row idle" onclick="openTimers($('timerBadge'))" title="定时器">${icon('timer',16)}--:--</button>`;
- updateTime();
+ miniClock.renderTimers();
  const selected=db.selectedAccounts.map(id=>db.accounts.find(a=>a.id===id)).filter(Boolean);
  $('quotaBadge').innerHTML=`<button class="row quota-link" title="Sub2API · 7d 已用额度（截图示例）" onclick="quotaPopover()"><small>7d</small>
  ${selected.map(a=>`<span class="q-mini-item row" title="${esc(a.name)} · 7d 已用 ${weekly(a).used}%（示例）">${weekRing(weekly(a))}<span>${names[a.id]}</span><b>${weekly(a).used}%</b></span>`).join('')||icon('plus',13)}<span class="sample">示例</span></button>`;
 }
 function renderSidebar(){renderFooter()}
 function go(dest){if(dest==='timers')openTimers($('timerBadge'))}
-document.addEventListener('pointerdown',e=>{if(!e.target.closest('#popover'))closeMenu()});
+document.addEventListener('pointerdown',e=>{
+ if(e.target.closest('#popover'))return;
+ miniClock.stopPreview();closeMenu();
+ if(!e.target.closest('#timerBadge,#mt-slot,#mt-return,#mt-alerts'))miniClock.collapse()
+});
 document.addEventListener('keydown',e=>{
  if(e.isComposing)return;
  if(e.key==='Escape'){
-  if($('popover').firstChild)closeMenu();else if(overlayName)closeModal();else if(searchOpen)toggleSearch();
+  if(document.querySelector('#popover .mt-box'))miniClock.back();
+  else if($('popover').firstChild)closeMenu();
+  else if(overlayName)closeModal();
+  else if(!miniClock.collapse()&&searchOpen)toggleSearch();
   return
  }
- if(overlayName)return;
+ if(overlayName||document.querySelector('#popover .mt-box')||!$('mt-return').hidden)return;
  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();closeMenu();if(!searchOpen)toggleSearch();$('find').select();return}
  if(e.ctrlKey||e.altKey||e.metaKey||e.target.closest('input,select,textarea,[contenteditable]'))return;
  switch(e.key.toLowerCase()){
@@ -218,10 +218,11 @@ document.addEventListener('keydown',e=>{
  }
 });
 $('shade').onclick=closeModal;
-$('main').addEventListener('scroll',()=>{closeMenu();syncScrollMark()});
-window.addEventListener('resize',()=>{closeMenu();renderFooter();syncScrollMark()});
+$('main').addEventListener('scroll',()=>{if(!document.querySelector('#popover .mt-box'))closeMenu();syncScrollMark()});
+window.addEventListener('resize',()=>{if(!document.querySelector('#popover .mt-box'))closeMenu();renderFooter();syncScrollMark()});
 // Demo timer is only shown on the first visit with the sample dataset.
 if(!db.listPreviewed){
+ if(storageOK&&!localStorage.getItem(storageKey))db.config.sound=true;
  if(!db.timers.length&&db.tasks.some(t=>t.id==='T004'&&t.title==='优化素材库检索性能')){
   const now=Date.now(),duration=25*60000;
   db.timers.push({id:newId('R'),mode:'countdown',demo:true,title:'专注计时 · 示例',taskId:'T004',status:'running',duration,remaining:duration,endAt:now+duration,createdAt:now,finishedAt:0})
@@ -229,9 +230,10 @@ if(!db.listPreviewed){
  db.listPreviewed=true
 }
 db.accounts.forEach(a=>a.windows=a.windows.filter(w=>w.label==='7d'));
-persist();render();tickTimers();setInterval(()=>{tickTimers();updateTime()},500);
+persist();render();tickTimers();setInterval(tickTimers,500);
 let day=dayKey(),lateCount=db.tasks.filter(isLate).length;
 setInterval(()=>{
+ if($('rows').querySelector('.progress-editor'))return;
  const n=db.tasks.filter(isLate).length;
  if(day!==dayKey()||n!==lateCount){day=dayKey();lateCount=n;renderRows()}
 },15000);

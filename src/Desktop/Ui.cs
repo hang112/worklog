@@ -26,8 +26,7 @@ internal static class Ui
     public static string Tone(string status) => status switch
     {
         "doing" => Blue,
-        "tracking" or "done" => Green,
-        "waiting" => Amber,
+        "done" => Green,
         _ => "#898D99"
     };
     public static TextBlock Text(string value, double size = 12, string color = Ink, bool bold = false) => new()
@@ -127,7 +126,7 @@ internal static class Ui
         return template;
     }
     private static readonly ControlTemplate ButtonSkin = BuildButton();
-    public static Button Btn(FrameworkElement content, string label, Action action, double? width = null, double height = 25)
+    public static Button Btn(FrameworkElement content, string label, Action? action, double? width = null, double height = 25)
     {
         var btn = new Button
         {
@@ -143,7 +142,8 @@ internal static class Ui
         };
         if (width.HasValue) btn.Width = width.Value;
         AutomationProperties.SetName(btn, label);
-        btn.Click += (_, e) => { e.Handled = true; action(); }; return btn;
+        if (action != null) btn.Click += (_, e) => { e.Handled = true; action(); };
+        return btn;
     }
     public static FrameworkElement Glyph(string key, string color = Muted, double size = 15)
     {
@@ -152,22 +152,29 @@ internal static class Ui
         {
             "search" => "M18,10.5 A7.5,7.5 0 1 1 3,10.5 A7.5,7.5 0 1 1 18,10.5 M16,16 L21,21",
             "notes" => "M5,3 L19,3 Q21,3 21,5 L21,14 14,21 5,21 Q3,21 3,19 L3,5 Q3,3 5,3 M14,21 V16 Q14,14 16,14 H21",
-            "logs" => "M6,3 H18 Q20,3 20,5 V19 Q20,21 18,21 H6 Q4,21 4,19 V5 Q4,3 6,3 M2,7 H6 M2,12 H6 M2,17 H6 M10,8 H16 M10,12 H16",
             "plus" => "M12,5 V19 M5,12 H19",
             "pin" => "M7,3 H17 M8,3 V9 L5,13 V15 H19 V13 L16,9 V3 M12,15 V22",
             "close" => "M5,5 L19,19 M5,19 L19,5",
             "more" => "M4,12 h0.2 M12,12 h0.2 M20,12 h0.2",
             "down" => "M6,9 L12,15 18,9",
             "refresh" => "M20.3,10 A8.5,8.5 0 1 0 19,16.8 M20.3,4.5 V10 H14.8",
+            "edit" => "M15,5 L19,9 M4,20 L8,19 21,6 18,3 5,16 Z",
+            "trash" => "M3,6 H21 M9,6 V3 H15 V6 M19,6 L18,21 H6 L5,6 M10,10 V17 M14,10 V17",
             "timer" => "M20,14 A8,8 0 1 1 4,14 A8,8 0 1 1 20,14 M10,2 H14 M12,14 L15,11 M18,8 L20,6",
+            "list" => "M8,5 H21 M8,12 H21 M8,19 H21 M3,5 h.2 M3,12 h.2 M3,19 h.2",
+            "calendar" => "M5,5 H19 Q21,5 21,7 V19 Q21,21 19,21 H5 Q3,21 3,19 V7 Q3,5 5,5 M8,3 V7 M16,3 V7 M3,10 H21 M8,14 h.1 M12,14 h.1 M16,14 h.1 M8,17 h.1 M12,17 h.1",
+            "tag" => "M3,3 H12 L21,12 Q22,13 21,14 L14,21 Q13,22 12,21 L3,12 Z M8,7 A1,1 0 1 1 6,7 A1,1 0 1 1 8,7",
+            "link" => "M9,7 H7 A5,5 0 0 0 7,17 H9 M15,7 H17 A5,5 0 0 1 17,17 H15 M8,12 H16",
+            "bell" => "M3,17 Q6,13 6,9 A6,6 0 1 1 18,9 Q18,13 21,17 Z M10,20 Q12,23 14,20",
+            "left" => "M15,6 L9,12 15,18",
+            "right" => "M9,6 L15,12 9,18",
+            "preview" => circle + "M10,8 L16,12 10,16 Z",
+            "stopPreview" => circle + "M9,9 H15 V15 H9 Z",
             "pause" => "M8,5 V19 M16,5 V19",
             "play" => "M6,4 L19,12 6,20 Z",
             "doing" => "M10,2.4 A10,10 0 1 0 21.6,14 H10 Z M14,2.4 V10 H21.6 A10,10 0 0 0 14,2.4 Z",
-            "waiting" => circle + "M12,6 V12 H17",
-            "tracking" => circle + "M17,12 A5,5 0 1 1 12,7 M12,12 L21,3",
             "done" => circle + "M7,12 L10,15 17,8",
             "check" => "M5,12 L10,17 19,7",
-            "w" => "M5,7 L8.7,17 12,7.5 15.6,17 19,7",
             _ => circle
         };
         var path = new Path
@@ -177,7 +184,7 @@ internal static class Ui
             StrokeThickness = key switch
             {
                 "more" => 3.3,
-                "w" or "pause" or "check" => 2.6,
+                "pause" or "check" => 2.6,
                 _ => 1.95
             },
             StrokeStartLineCap = PenLineCap.Round,

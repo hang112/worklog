@@ -16,7 +16,7 @@ function navLink(k,n){
 function renderSidebar(){
  const accounts=chosenAccounts(), activeTimers=db.timers.filter(t=>t.status==='running');
  $('sidebar').innerHTML=`<div class="logo">
- <svg class="brand" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="10" fill="#e56532"/><path d="M7.6 11.5l5.1 13L18 12l5.1 12.5 5.3-13" stroke="#fff" fill="none" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="28.3" cy="11.5" r="1.85" fill="#ffdfb8"/></svg><span>Worklog</span>
+ <img class="brand" src="${$('worklog-icon').href}" alt="" draggable="false"><span>Worklog</span>
  <button class="icon-btn" title="折叠 / 展开侧栏" onclick="toggleSide()">${icon('panel-left',16)}</button></div>
  <nav class="nav">
  <div class="nav-label">工作空间</div>

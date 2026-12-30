@@ -147,9 +147,13 @@ public sealed partial class Store
                     case LogEntry l:
                         Need(l.Text, "text"); EnumValue(l.Kind, "manual", "auto");
                         if (l.TaskId != "" && !tasks.Contains(l.TaskId)) throw Invalid("日志关联的任务不存在");
+                        if (l.Completed && !l.IsTaskUpdate) throw Invalid("仅关联任务的手写进展可以标记完成");
                         break;
                     case TimerItem r:
                         Need(r.Title, "title"); EnumValue(r.Mode, "alarm", "countdown"); EnumValue(r.Status, "running", "paused", "finished");
+                        EnumValue(r.Tone, [.. ToneNames.Keys]);
+                        if (r.SnoozedAlarm && (r.Mode != "countdown" || r.Duration != SnoozeSeconds * 1000L))
+                            throw Invalid("闹钟延后项应为 5 分钟倒计时");
                         if (r.TaskId != "" && !tasks.Contains(r.TaskId) || !Stamp(r.Duration) || !Stamp(r.Remaining) || !Stamp(r.EndAt) ||
                             !Stamp(r.FinishedAt) || r.Status == "running" && r.EndAt == 0 || r.Mode == "alarm" && r.Status == "paused")
                             throw Invalid("计时器无效");

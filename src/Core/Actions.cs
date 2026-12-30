@@ -10,9 +10,14 @@ public sealed partial class Store
     {
         ["todo"] = "待办",
         ["doing"] = "进行中",
-        ["waiting"] = "等反馈",
-        ["tracking"] = "持续跟踪",
         ["done"] = "已完结"
+    };
+    public static readonly IReadOnlyDictionary<string, string> ToneNames = new Dictionary<string, string>
+    {
+        ["dawn"] = "晨光",
+        ["brook"] = "溪石",
+        ["sky"] = "晴空",
+        ["none"] = "无"
     };
     static WorklogException Invalid(string msg) => new("INVALID_ARGUMENT", msg);
     static WorklogException Missing(string? id) => new("NOT_FOUND", "未找到记录 " + id);
@@ -119,7 +124,8 @@ public sealed partial class Store
         return t;
     }
 
-    static object TimerAction(State s, string verb, TimerItem? current, Dictionary<string, string> a)
+    const int SnoozeSeconds = 300;
+    static TimerItem TimerAction(State s, string verb, TimerItem? current, Dictionary<string, string> a)
     {
         var now = Now;
         var t = current ?? New(s, "R", s.Timers);
@@ -141,17 +147,25 @@ public sealed partial class Store
             if (verb == "snooze")
             {
                 Touch(s, t);
-                return TimerAction(s, "add", null, new() { ["title"] = t.Title, ["task"] = t.TaskId, ["seconds"] = "300" });
+                var snoozed = TimerAction(s, "add", null, new()
+                {
+                    ["title"] = t.Title, ["task"] = t.TaskId, ["tone"] = t.Tone,
+                    ["seconds"] = SnoozeSeconds.ToString(CultureInfo.InvariantCulture)
+                });
+                snoozed.SnoozedAlarm = t.Loops;
+                return snoozed;
             }
         }
         else if (verb is "add" or "update")
         {
             if (a.Count == 0) throw Invalid("请设置计时器参数");
             t.TaskId = Link(s, a.GetValueOrDefault("task", t.TaskId));
+            if (a.TryGetValue("tone", out var tone)) t.Tone = EnumValue(tone, [.. ToneNames.Keys]);
             var alarm = a.TryGetValue("at", out var at);
             if (alarm && a.ContainsKey("seconds")) throw Invalid("at 与 seconds 只能设置一个");
             if (verb == "add" || alarm || a.ContainsKey("seconds"))
             {
+                t.SnoozedAlarm = false;
                 t.Mode = alarm ? "alarm" : "countdown";
                 t.EndAt = alarm ? ParseTime(at!) : now + Number(a.GetValueOrDefault("seconds", ""), 1, 359999) * 1000L;
                 if (t.EndAt <= now) throw Invalid("请选择未来的提醒时间");
@@ -159,7 +173,7 @@ public sealed partial class Store
                 t.FinishedAt = 0; t.Status = "running"; t.Notice = false;
             }
             t.Title = a.GetValueOrDefault("title", t.Title).Trim();
-            if (t.Title == "") t.Title = s.Tasks.Find(x => x.Id == t.TaskId)?.Title ?? (t.Mode == "alarm" ? "定时提醒" : "倒计时");
+            if (t.Title == "") t.Title = s.Tasks.Find(x => x.Id == t.TaskId)?.Title ?? (t.Mode == "alarm" ? "闹钟" : "倒计时");
         }
         else throw Invalid("未知定时器操作");
         Touch(s, t);
@@ -207,7 +221,7 @@ public sealed partial class Store
                     foreach (var l in group)
                     {
                         var title = s.Tasks.Find(x => x.Id == l.TaskId)?.Title;
-                        output.Append($"- {Local(l.CreatedAt):HH:mm} ");
+                        output.Append(l.Completed ? "- [x] " : "- ").Append($"{Local(l.CreatedAt):HH:mm} ");
                         if (title != null) output.Append($"【{title}】 ");
                         output.AppendLine(l.Text.Replace("\n", "\n  "));
                     }
@@ -265,7 +279,12 @@ public sealed partial class Store
                 case TaskItem t:
                     s.Tasks.Remove(t);
                     s.TaskOrder.Remove(t.Id);
-                    foreach (var log in s.Logs.Where(l => l.TaskId == id)) { log.TaskId = ""; Touch(s, log); }
+                    foreach (var log in s.Logs.Where(l => l.TaskId == id))
+                    {
+                        log.TaskId = "";
+                        log.Completed = false;
+                        Touch(s, log);
+                    }
                     foreach (var timer in s.Timers.Where(r => r.TaskId == id)) { timer.TaskId = ""; Touch(s, timer); }
                     break;
                 case Note n: s.Notes.Remove(n); break;
@@ -294,8 +313,14 @@ public sealed partial class Store
             Touch(s, n); return n;
         }
         var entry = (LogEntry?)current ?? New(s, "L", s.Logs);
-        entry.Text = Need(a.GetValueOrDefault("text", entry.Text), "text");
+        if (current == null || a.ContainsKey("text")) entry.Text = Need(a.GetValueOrDefault("text"), "text");
         entry.TaskId = Link(s, a.GetValueOrDefault("task", entry.TaskId));
+        if (a.TryGetValue("completed", out var completed))
+        {
+            if (!entry.IsTaskUpdate) throw Conflict("仅关联任务的手写进展可以标记完成");
+            entry.Completed = Bool(completed);
+        }
+        else if (!entry.IsTaskUpdate) entry.Completed = false;
         if (a.TryGetValue("at", out var at)) entry.CreatedAt = ParseTime(at);
         Touch(s, entry); return entry;
     }

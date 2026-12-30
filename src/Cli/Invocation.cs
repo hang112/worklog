@@ -77,7 +77,7 @@ internal sealed class Invocation
                     JsonValueKind.String => node.GetString()!,
                     JsonValueKind.Number when key is "progress" or "seconds" or "if-version" or "id" or "value"
                         => node.GetRawText(),
-                    JsonValueKind.True or JsonValueKind.False when key is "pinned" or "value"
+                    JsonValueKind.True or JsonValueKind.False when key is "pinned" or "completed" or "value"
                         => node.GetRawText(),
                     JsonValueKind.Array when key == "ids" && node.EnumerateArray().All(v => v.ValueKind == JsonValueKind.Number)
                         => string.Join(',', node.EnumerateArray().Select(v => v.GetRawText())),
@@ -124,7 +124,7 @@ internal sealed class Invocation
                 bool valid = field.Value.ValueKind switch
                 {
                     JsonValueKind.String => field.Value.GetString() != null && key != "yes",
-                    JsonValueKind.True or JsonValueKind.False => key is "pinned" or "yes",
+                    JsonValueKind.True or JsonValueKind.False => key is "pinned" or "completed" or "yes",
                     JsonValueKind.Number => key is "progress" or "seconds",
                     _ => false
                 };

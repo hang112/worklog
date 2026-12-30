@@ -48,5 +48,22 @@ input[type=range],input[type=checkbox],input[type=radio]{accent-color:var(--acce
 .swatch{position:relative;width:28px;height:28px;display:grid;place-items:center;cursor:pointer}
 .swatch input,.switch input{position:absolute;inset:0;margin:0;opacity:0;cursor:pointer;width:100%;height:100%}
 .swatch input:not(:checked)+svg{display:none}.swatch:focus-within,.switch:focus-within{outline:1px solid var(--accent);outline-offset:2px}
-.follow-list>div{margin-top:13px;border-left:2px solid #ecece7;padding-left:12px;font-size:13px}
-.follow-list small{color:var(--muted)}.follow-list p{margin-top:3px}
+.task-progress{min-width:0;border-left:2px solid var(--accent);padding:9px 10px;border-radius:4px;background:var(--panel)}
+.task-progress strong{font-size:13px;color:var(--accent)}
+.task-progress #follow{display:block;margin-top:8px}
+.progress-entry{display:grid;grid-template-columns:22px minmax(0,1fr);border-radius:4px;color:var(--sub)}
+.progress-entry:hover,.progress-entry:focus-within{background:var(--hover,#00000009);color:var(--ink)}
+.progress-label{grid-column:2;display:grid;align-items:center;min-width:0}
+.progress-label button{cursor:text;text-align:left;min-width:0}
+.progress-editor{width:100%;background:var(--canvas);color:var(--ink);outline:1px solid var(--accent);outline-offset:-1px;border:0;padding:0 3px;border-radius:4px;resize:none;line-height:20px;field-sizing:content;max-height:8lh}
+.progress-label time{color:var(--muted);font-size:11px}
+.progress-check{grid-area:1/1;display:grid;place-items:center;width:18px;height:20px;color:var(--green)}
+.progress-check .ico{padding:1px;stroke-width:3px;opacity:0;border-radius:50%;box-shadow:inset 0 0 0 1px}
+.progress-check:before{content:"";width:4px;height:4px;border-radius:50%;background:var(--muted);opacity:.6}
+.progress-check:before,.progress-check .ico{grid-area:1/1}
+.progress-entry:hover .progress-check:before,.progress-check:is(:focus-visible,[aria-pressed=true]):before{display:none}
+.progress-entry:hover .progress-check .ico,.progress-check:focus-visible .ico,.task-progress .progress-check[aria-pressed=true] .ico{opacity:1}
+.progress-check[aria-pressed=true] .ico{color:var(--panel);background:var(--green);box-shadow:none}
+.progress-entry:has(.progress-check[aria-pressed=true]) .progress-label button{color:var(--muted);text-decoration:line-through}
+.task-progress .progress-entry{margin-top:5px;padding:3px 0;color:var(--ink)}
+.task-progress .progress-label{gap:2px}

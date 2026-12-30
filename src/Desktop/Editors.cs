@@ -129,12 +129,12 @@ internal static partial class Editors
     {
         public TextBox Box { get; }
         public string Value { get => Box.Text.Trim(); set => Box.Text = value; }
-        public Field(string label, string? text = null, int height = 31, string? hint = null)
+        public Field(string label, string? text = null, int height = 31, string? hint = null, bool inline = false)
         {
             bool multi = height > 48;
             Background = Surface;
             BorderThickness = new Thickness(1);
-            BorderBrush = Edge;
+            BorderBrush = inline ? Brushes.Transparent : Edge;
             CornerRadius = new CornerRadius(6);
             Height = height;
             Padding = new Thickness(7, multi ? 5 : 0, 7, multi ? 5 : 0);
@@ -157,6 +157,12 @@ internal static partial class Editors
             FieldFeedback(this, Box);
             var hintLabel = Label(hint ?? label, Muted);
             hintLabel.Margin = new Thickness(2, 0, 0, 0);
+            if (inline)
+            {
+                Padding = new Thickness(1, 0, 1, 0);
+                Box.TextAlignment = hintLabel.TextAlignment = TextAlignment.Right;
+                hintLabel.Margin = new Thickness(0, 0, 2, 0);
+            }
             hintLabel.IsHitTestVisible = false;
             if (multi) hintLabel.VerticalAlignment = VerticalAlignment.Top;
             void Hint() => hintLabel.Visibility = Box.Text.Length == 0 ? Visibility.Visible : Visibility.Hidden;
@@ -203,8 +209,10 @@ internal static partial class Editors
         private readonly StackPanel actions = new() { Orientation = Orientation.Horizontal };
         private readonly Button commit;
         public string ActionText { set => commit.Content = value; }
+        public Action? DismissOverlay { get; set; }
 
-        public Dialog(Window owner, string title, double width = 328)
+        public Dialog(Window owner, string title, double width = 328, FrameworkElement? headerAction = null,
+            FrameworkElement? badge = null)
         {
             Title = title;
             Owner = owner;
@@ -230,7 +238,8 @@ internal static partial class Editors
             close.Background = Brushes.Transparent;
             AutomationProperties.SetName(close, "关闭");
             AutomationProperties.SetAcceleratorKey(close, "Esc");
-            var header = Row(heading, close);
+            FrameworkElement caption = badge == null ? heading : Ui.Row(heading, Ui.Gap(badge, 6));
+            var header = headerAction == null ? Row(caption, close) : Row(caption, headerAction, close);
             header.Background = Brushes.Transparent;
             header.Margin = new Thickness(0, 0, 0, 3);
             header.MouseLeftButtonDown += (_, e) => { if (e.LeftButton == MouseButtonState.Pressed) DragMove(); };
@@ -261,6 +270,12 @@ internal static partial class Editors
             commit = Btn("保存", null, true);
             PreviewKeyDown += (_, e) =>
             {
+                if (e.OriginalSource is ProgressRow.Editor) return;
+                if (DismissOverlay != null)
+                {
+                    if (e.Key == Key.Escape) { e.Handled = true; DismissOverlay(); }
+                    return;
+                }
                 if (e.Key == Key.Escape) { e.Handled = true; Close(); }
                 else if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.Control && commit.IsVisible)
                 {
@@ -282,9 +297,11 @@ internal static partial class Editors
             body.Children.Add(item);
         }
 
+        public void ClearError() => error.Visibility = Visibility.Collapsed;
+
         public void Run(Action action)
         {
-            error.Visibility = Visibility.Collapsed;
+            ClearError();
             try { action(); }
             catch (Exception ex) when (ex is WorklogException or ArgumentException or IOException or UnauthorizedAccessException or System.Data.Common.DbException)
             {
@@ -316,14 +333,20 @@ internal static partial class Editors
             }, Danger);
         }
 
-        public bool ShowEditor(Control? initial, string action, Action save)
+        public bool ShowEditor(Control? initial, string action, Action save, bool fullWidthAction = false)
         {
             commit.Content = action;
             commit.IsDefault = true;
             AutomationProperties.SetAcceleratorKey(commit, "Ctrl+Enter");
             commit.Click += (_, _) => Run(() => { save(); DialogResult = true; });
-            var cancel = Btn("取消", Close);
-            var footer = Row(actions, cancel, commit);
+            FrameworkElement footer;
+            if (fullWidthAction)
+            {
+                commit.Height = 33;
+                commit.FontSize = 12.5;
+                footer = commit;
+            }
+            else footer = Row(actions, Btn("取消", Close), commit);
             footer.Margin = new Thickness(0, 14, 0, 0);
             bottom.Children.Add(footer);
             if (initial != null) Loaded += (_, _) => initial.Focus();

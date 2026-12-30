@@ -47,8 +47,7 @@ internal static partial class Editors
         var form = new Dialog(owner, task == null ? "新建任务" : "任务详情 · " + task.Id, 348);
         var title = new Field("任务名称", task?.Title ?? initialTitle ?? fromNote);
         var desc = new Field("简要说明", task?.Description ?? note?.Text, 58);
-        var status = new Segments(task?.Status ?? "todo", ("todo", "待办"), ("doing", "进行中"),
-            ("waiting", "等反馈"), ("tracking", "持续跟踪"), ("done", "已完结"));
+        var status = new Segments(task?.Status ?? "todo", Store.StatusNames.Select(s => (s.Key, s.Value)).ToArray());
         var priority = new Segments(task?.Priority ?? state.Config.Priority, ("P0", "P0"), ("P1", "P1"), ("P2", "P2"), ("P3", "P3"));
         var project = new Field("项目", task?.Project, hint: "项目名称（选填）");
         var due = new Field("截止时间", task?.Due.Replace('T', ' '), hint: "年-月-日 时:分");
@@ -94,6 +93,8 @@ internal static partial class Editors
         progress.Box.TextChanged += (_, _) => SelectProgress();
         SelectProgress();
         form.Add(title);
+        var follow = new Field("记进展", height: 56, hint: "写下进展，保存后追加到这条任务");
+        if (task != null) AddTaskProgress(form, store, state, task, follow);
         form.Add(desc);
         form.Add(status, "状态");
         form.Add(priority, "优先级");
@@ -101,7 +102,6 @@ internal static partial class Editors
         form.Add(project);
         form.Add(Row(due, Btn("今天", () => Day(0)), Btn("明天", () => Day(1)), Btn("清除", () => due.Value = "")), "截止时间");
 
-        var follow = new Field("跟进记录", height: 51, hint: "补充进展，保存时写入工作日志");
         void Save()
         {
             if (title.Value.Length == 0) { title.Box.Focus(); throw new ArgumentException("请填写任务名称。"); }
@@ -127,18 +127,6 @@ internal static partial class Editors
         bool remind = false;
         if (task != null)
         {
-            form.Add(follow, "跟进记录");
-            var items = new StackPanel();
-            foreach (var log in state.Logs.Where(l => l.TaskId == task.Id).OrderByDescending(l => l.CreatedAt))
-            {
-                var time = DateTimeOffset.FromUnixTimeMilliseconds(log.CreatedAt).ToLocalTime().ToString("MM-dd HH:mm", Invariant);
-                var text = Label(time + "  " + log.Text, Muted, 11.5);
-                text.TextWrapping = TextWrapping.Wrap;
-                text.Margin = new Thickness(0, 0, 0, 4);
-                items.Children.Add(text);
-            }
-            if (items.Children.Count > 0)
-                form.Add(new ScrollViewer { MaxHeight = 81, Content = items, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden });
             Remove(form, store, "task", task.Id, task.Version, "移除这条任务？已关联的日志和提醒会保留。");
             form.Extra("保存并提醒", () => { Save(); remind = true; form.Close(); });
         }
@@ -151,7 +139,7 @@ internal static partial class Editors
         public string Id { get; private set; }
         public Button Control { get; }
 
-        public TaskLink(Window owner, State state, string? taskId)
+        public TaskLink(Window owner, State state, string? taskId, Func<string, FrameworkElement>? display = null)
         {
             Id = state.Tasks.Any(t => t.Id == taskId) ? taskId! : "";
             Control = Btn("", null);
@@ -162,7 +150,8 @@ internal static partial class Editors
             {
                 Id = id;
                 var name = state.Tasks.FirstOrDefault(t => t.Id == id)?.Title ?? "不关联任务";
-                Control.Content = Row(Label(name, id == "" ? Muted : Ink), Label("⌄", Muted));
+                Control.Content = display?.Invoke(id == "" ? "不关联" : name)
+                    ?? Row(Label(name, id == "" ? Muted : Ink), Label("⌄", Muted));
                 AutomationProperties.SetName(Control, "关联任务 " + name);
             }
             Set(Id);
@@ -215,8 +204,15 @@ internal static partial class Editors
         var log = state.Logs.FirstOrDefault(l => l.Id == id);
         if (id != null && log == null) throw new ArgumentException("日志已不存在。");
         bool automatic = log?.Kind == "auto";
-        var form = new Dialog(owner, automatic ? "任务动态" : log == null ? "记工作日志" : "编辑日志");
-        if (log != null) Remove(form, store, "log", log.Id, log.Version, "删除这条日志？关联任务不会被删除。");
+        var linked = taskId == null ? null : state.Tasks.FirstOrDefault(t => t.Id == taskId)
+            ?? throw new ArgumentException("任务已不存在。");
+        if (linked != null && log != null && log.TaskId != linked.Id) throw new ArgumentException("进展已移至其他任务。");
+        var caption = linked != null ? (log == null ? "记进展" : "编辑进展") :
+            automatic ? "任务动态" : log == null ? "记工作日志" : "编辑日志";
+        var form = new Dialog(owner, caption);
+        if (linked != null) form.Add(Label(linked.Title, Accent, 13));
+        if (log != null) Remove(form, store, "log", log.Id, log.Version,
+            linked == null ? "删除这条日志？关联任务不会被删除。" : "删除这条进展？");
         var timestamp = (log == null ? DateTimeOffset.Now : DateTimeOffset.FromUnixTimeMilliseconds(log.CreatedAt).ToLocalTime())
             .ToString("yyyy-MM-dd HH:mm", Invariant);
         var text = new Field("记录内容", log?.Text, 155, "今天的进展、反馈或下一步行动…");
@@ -230,13 +226,13 @@ internal static partial class Editors
             form.ShowEditor(null, "完成", () => { });
             return;
         }
-        var link = new TaskLink(form, state, log?.TaskId ?? taskId);
-        if (state.Tasks.Count > 0) form.Add(link.Control, "关联任务");
+        var link = linked == null ? new TaskLink(form, state, log?.TaskId) : null;
+        if (link != null && state.Tasks.Count > 0) form.Add(link.Control, "关联任务");
         var when = new Field("记录时间", timestamp);
         form.Add(when, "记录时间");
         form.ShowEditor(text.Box, "保存", () =>
         {
-            var args = new Dictionary<string, string> { ["text"] = text.Value, ["task"] = link.Id };
+            var args = new Dictionary<string, string> { ["text"] = text.Value, ["task"] = linked?.Id ?? link!.Id };
             if (timestamp != when.Value) args["at"] = DateArgument(when);
             store.Execute(log == null ? "log add" : "log update", id, args, ifVersion: log?.Version);
         });

@@ -109,8 +109,10 @@ internal sealed partial class MainWindow
             ShowPopup(header, list);
         });
         Add("已完结", () => SetView("done"));
+        Add("工作日志", () => Editors.Logs(this, store));
         Add("自动记日志", () => Toggle("autoLog", c.AutoLog), c.AutoLog);
         Add("提醒音", () => Toggle("sound", c.Sound), c.Sound);
+        Add("桌面伙伴", CompanionMenu);
         Add("额度设置", () => QuotaDialog.Open(this, store));
         Add("导出备份", Export);
         Add("导入备份", Import);
@@ -142,11 +144,28 @@ internal sealed partial class MainWindow
             MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
         store.Execute("data import", null, args, ifVersion: version); SetView("all"); Flash("备份已导入");
     }
+
+    sealed class ProgressSlider : Slider
+    {
+        protected override void OnPreviewMouseLeftButtonDown(MouseButtonEventArgs e)
+        {
+            base.OnPreviewMouseLeftButtonDown(e);
+            // Move-to-point consumes track presses. Let the thumb start its native drag
+            // from the new position, leaving direct presses on the thumb alone.
+            if (!e.Handled || GetTemplateChild("PART_Track") is not Track { Thumb: { } thumb }) return;
+            UpdateLayout();
+            thumb.RaiseEvent(new MouseButtonEventArgs(e.MouseDevice, e.Timestamp, MouseButton.Left)
+            {
+                RoutedEvent = MouseLeftButtonDownEvent
+            });
+        }
+    }
+
     void Progress(FrameworkElement anchor, TaskItem t)
     {
         var content = new StackPanel { Margin = new Thickness(6) };
         var info = Text($"进度   {t.Progress}%", 12, Ink, true);
-        var meter = new Slider
+        var meter = new ProgressSlider
         {
             Minimum = 0,
             Maximum = 100,
@@ -157,6 +176,9 @@ internal sealed partial class MainWindow
             IsMoveToPointEnabled = true
         };
         meter.ValueChanged += (_, _) => info.Text = $"进度   {meter.Value:0}%";
+        // Releasing the thumb outside the popup must not discard the pending value.
+        meter.AddHandler(Thumb.DragStartedEvent, new DragStartedEventHandler((_, _) => popup.StaysOpen = true));
+        meter.AddHandler(Thumb.DragCompletedEvent, new DragCompletedEventHandler((_, _) => popup.StaysOpen = false));
         content.Children.Add(info); content.Children.Add(meter);
         var buttons = new UniformGrid { Rows = 1 };
         void Commit(int value) { popup.IsOpen = false; ActionSafe(() => Patch(t, "progress", value.ToString())); }
@@ -174,40 +196,122 @@ internal sealed partial class MainWindow
     readonly Border footerContent = new();
     readonly FrameworkElement refreshIcon = Glyph("refresh", "#B7BCC8", 15);
     Button refreshButton = null!;
+    TimerDial? alarmDial;
 
     void ConfigureFooter()
     {
         // Keep the hit target fixed when timer text or quota percentages change width.
-        var bar = GridOf(-1, 0);
-        bar.ColumnDefinitions[1].Width = GridLength.Auto;
-        Place(bar, 0, footerContent);
+        var bar = GridOf(0, -1, 0);
+        bar.ColumnDefinitions[0].Width = bar.ColumnDefinitions[2].Width = GridLength.Auto;
+        Place(bar, 0, timerControls);
+        Place(bar, 1, footerContent);
         refreshButton = Btn(refreshIcon, "刷新 7d 额度", () => RefreshQuota(manual: true), 24, 25);
         AutomationProperties.SetAutomationId(refreshButton, "RefreshQuota");
         refreshButton.Margin = new Thickness(4, 0, -4, 0);
-        Place(bar, 1, refreshButton);
+        Place(bar, 2, refreshButton);
         footer.Child = bar;
     }
 
-    void DrawFooter()
+    // Use the same order in the footer and the full list. Paused timers have no EndAt.
+    internal static IEnumerable<TimerItem> ActiveTimers(State state) => state.Timers
+        .Where(t => t.Status is "running" or "paused")
+        .OrderBy(t => t.Status == "paused")
+        .ThenBy(t => t.Status == "paused" ? t.Remaining : t.EndAt)
+        .ThenBy(t => t.Id.Length).ThenBy(t => t.Id, StringComparer.Ordinal);
+
+    Editors.TimerPanel timerPanel = null!;
+    Grid timerSlot = null!;
+    readonly Border timerControls = new() { MaxWidth = 105, HorizontalAlignment = HorizontalAlignment.Left };
+    bool TimersExpanded => timerSlot.Visibility == Visibility.Visible;
+    bool editingTimer;
+
+    void ConfigureTimerList()
     {
-        var line = GridOf(105, -1);
-        line.ColumnDefinitions[0].Width = GridLength.Auto;
-        var active = state.Timers.Where(t => t.Status != "finished").OrderBy(t => t.Status == "paused").ThenBy(t => t.EndAt).ToList();
-        activeTimer = active.FirstOrDefault();
+        timerPanel = new Editors.TimerPanel(this, store, RunTimerAction);
+        timerSlot = timerPanel.WithPointer();
+        timerSlot.Visibility = Visibility.Collapsed;
+        Grid.SetRow(timerSlot, 2);
+        root.Children.Add(timerSlot);
+        PreviewMouseDown += (_, e) =>
+        {
+            if (!TimersExpanded || e.OriginalSource is not Visual hit ||
+                timerSlot.IsAncestorOf(hit) || timerControls.IsAncestorOf(hit) ||
+                timerPanel.Options.Child?.IsAncestorOf(hit) == true) return;
+            CollapseTimers();
+        };
+        Deactivated += (_, _) =>
+        {
+            if (!editingTimer && !timerPanel.Options.IsOpen) CollapseTimers();
+        };
+    }
+
+    void RunTimerAction(Action action)
+    {
+        // An owned editor temporarily deactivates this window. Keep the list open on return.
+        editingTimer = true;
+        try { ActionSafe(action); }
+        finally { editingTimer = false; }
+    }
+
+    void CollapseTimers()
+    {
+        if (!TimersExpanded) return;
+        timerSlot.Visibility = Visibility.Collapsed;
+        DrawTimerControls();
+    }
+
+    void ExpandTimers()
+    {
+        timerPanel.ResetScroll();
+        timerSlot.Visibility = Visibility.Visible;
+        DrawTimerControls();
+    }
+
+    void DrawTimerControls()
+    {
+        var timers = ActiveTimers(state).ToArray();
+        activeTimer = timers.FirstOrDefault();
+        if (activeTimer == null) timerSlot.Visibility = Visibility.Collapsed;
+        alarmDial = null;
+        remaining = null;
+        void Create() => RunTimerAction(() => Editors.TimerForm(this, store));
+        if (TimersExpanded)
+        {
+            timerPanel.Populate(timers);
+            timerControls.Child = Editors.TimerPanel.Controls(timers.Length, CollapseTimers, Create);
+            UpdateClock();
+            return;
+        }
         string tone = activeTimer?.Status == "running" ? Accent : Muted;
-        remaining = Text("--:--", 11.5, tone, true); UpdateClock();
-        var clock = Row(Btn(Row(Glyph("timer", tone, 14), Gap(remaining, 4)),
-            activeTimer?.Title ?? "定时器", () => ActionSafe(() => Editors.TimerForm(this, store)), height: 24));
+        alarmDial = activeTimer is { Mode: "alarm" } alarm ? new TimerDial(alarm, 19, tone) : null;
+        remaining = activeTimer is { Mode: "countdown" } ? Text("", 11.5, tone, true) : null;
+        FrameworkElement content = alarmDial ?? Glyph("timer", tone, activeTimer == null ? 17 : 15);
+        if (activeTimer != null)
+        {
+            var caption = remaining ?? Text(activeTimer.Title, 12, tone, true);
+            // Bound the text so it ellipsizes before reaching the quota controls.
+            caption.MaxWidth = alarmDial != null ? 80 : 70;
+            content = Row(content, Gap(caption, alarmDial != null ? 6 : 4));
+        }
+        UpdateClock();
+        var open = Btn(content, activeTimer?.Title ?? "定时器", activeTimer == null ? Create : ExpandTimers,
+            width: activeTimer == null ? 28 : null, height: 28);
+        if (activeTimer == null) open.Margin = new Thickness(-5, 0, 0, 0);
+        AutomationProperties.SetAutomationId(open, "FooterTimer");
+        AutomationProperties.SetHelpText(open, activeTimer == null ? "新建计时器" : "查看全部计时器");
+        var clock = Row(open);
         if (activeTimer is { Mode: "countdown" } timer)
         {
             bool pause = timer.Status == "running";
             clock.Children.Add(Btn(Glyph(pause ? "pause" : "play", tone, 11), pause ? "暂停" : "继续",
                 () => ActionSafe(() => store.Execute("timer " + (pause ? "pause" : "resume"), timer.Id, new(), ifVersion: timer.Version)), 16, 20));
         }
-        if (active.Count > 1) clock.Children.Add(Text("+" + (active.Count - 1), 10, Muted));
-        clock.HorizontalAlignment = HorizontalAlignment.Left;
-        clock.MaxWidth = 105;
-        Place(line, 0, clock);
+        timerControls.Child = clock;
+    }
+
+    void DrawFooter()
+    {
+        DrawTimerControls();
         var weekly = Row(Text("7d", 10, "#969BA8"));
         var selected = state.SelectedAccounts.Select(id => state.Accounts.Find(x => x.Id == id)).OfType<QuotaAccount>().ToList();
         var accessibleSummary = new List<string> { "Sub2API · 7d 已用" };
@@ -242,15 +346,14 @@ internal sealed partial class MainWindow
         var quota = Btn(scaled, string.Join("\n", accessibleSummary), () => ActionSafe(() => QuotaDialog.Open(this, store)), height: 27);
         quota.HorizontalAlignment = HorizontalAlignment.Right;
         quota.HorizontalContentAlignment = HorizontalAlignment.Right;
-        Place(line, 1, quota);
+        footerContent.Child = quota;
         refreshButton.Visibility = selected.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        footerContent.Child = line;
     }
     void UpdateClock()
     {
-        if (activeTimer == null || remaining == null) return;
-        long seconds = Math.Max(0, ((activeTimer.Status == "paused" ? activeTimer.Remaining : activeTimer.EndAt - Store.Now) + 999) / 1000);
-        remaining.Text = seconds >= 86400 ? $"{seconds / 86400}天{seconds / 3600 % 24:00}时" :
-            (seconds >= 3600 ? $"{seconds / 3600:00}:" : "") + $"{seconds / 60 % 60:00}:{seconds % 60:00}";
+        if (TimersExpanded) timerPanel.Refresh();
+        alarmDial?.Refresh();
+        if (activeTimer != null && remaining != null)
+            remaining.Text = Editors.TimerPanel.Countdown(activeTimer, Store.Now);
     }
 }

@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 from time import sleep
@@ -29,9 +30,16 @@ def check(exe: Path, home: Path) -> None:
 
     catalog = run("schema", "--json")["commands"]
     assert catalog["task add"]["fields"]["progress"]["maximum"] == 100
+    assert catalog["log update"]["fields"]["completed"]["type"] == "boolean"
     assert catalog["timer add"]["fields"]["seconds"]["minimum"] == 1
+    for command in ("timer add", "timer update"):
+        assert catalog[command]["fields"]["tone"]["choices"] == ["dawn", "brook", "sky", "none"]
     assert catalog["data import"]["requiresYesUnlessDryRun"]
     assert "quotaMinutes" in catalog["config set"]["fields"]["value"]["byKey"]
+    statuses = {"todo", "doing", "done"}
+    for command in ("task add", "task update"):
+        assert set(catalog[command]["fields"]["status"]["choices"]) == statuses
+    assert set(catalog["task list"]["fields"]["status"]["choices"]) == statuses | {"active", "all"}
     modes = {"manual", "priority", "due", "status", "progress", "recent"}
     assert set(catalog["task list"]["fields"]["sort"]["choices"]) == modes
     assert set(catalog["config set"]["fields"]["value"]["byKey"]["taskSort"].split(" | ")) == modes
@@ -69,20 +77,42 @@ def check(exe: Path, home: Path) -> None:
     assert len(run("task", "list")) == 1
     run("--input", "-", stdin={**command, "title": "不同内容"}, expect=4)
     update = ("task", "update", task, "--if-version", str(item["version"]))
-    run(*update, "--status", "waiting", "--follow", "周四确认")
+    for retired in ("waiting", "tracking"):
+        run("task", "add", "--title", "x", "--status", retired, expect=2)
+        run(*update, "--status", retired, expect=2)
+        run("task", "list", "--status", retired, expect=2)
+    run(*update, "--status", "doing", "--follow", "周四确认")
     assert run(*update, "--priority", "P2", expect=4)["code"] == "VERSION_CONFLICT"
     run("task", "done", task)
     assert not run("task", "list")
-    assert run("task", "reopen", task)["status"] == "waiting"
+    assert run("task", "reopen", task)["status"] == "doing"
     run("task", "delete", task, expect=2)
 
     log = run("log", "add", "--text", "日程", "--task", task, "--at", "2026-12-27T12:00")["id"]
-    run("log", "show", log)
-    run("log", "update", log, "--text", "已完成")
-    assert any(row["text"] == "周四确认" for row in run("log", "list", "--task", task))
+    progress = run("log", "show", log)
+    assert progress["completed"] is False
+    parent = run("task", "show", task)
+    logs = run("log", "list", "--task", task)
+    follow = next(row for row in logs if row["text"] == "周四确认" and row["kind"] == "manual")
+    auto = next(row for row in logs if row["kind"] == "auto")
+    mark = ("log", "update", log, "--completed", "true", "--if-version", str(progress["version"]))
+    done = run(*mark)
+    assert done["completed"] and done["createdAt"] == progress["createdAt"]
+    assert run(*mark, expect=4)["code"] == "VERSION_CONFLICT"
+    assert run("log", "show", log) == done
+    assert run("log", "list", "--task", task) == [done if row["id"] == log else row for row in logs]
+    assert run("task", "show", task) == parent
+    assert run("log", "update", log, "--text", "已完成")["completed"]
+    assert not run("log", "update", log, "--input", "-", stdin={"completed": False})["completed"]
+    assert run("batch", "--input", "-", stdin=[{"command": "log update", "id": log, "completed": True}])[0]["completed"]
+    assert not run("log", "update", log, "--task=")["completed"]
+    for key in [auto["id"], log]:
+        assert run("log", "update", key, "--completed", "true", expect=4)["code"] == "INVALID_STATE"
+    run("log", "update", log, "--task", task, "--completed", "true")
+    run("log", "update", follow["id"], "--completed", "true")
     report = home / "日报.md"
     run("log", "export", "--format", "md", "--from", "2026-12-27", "--to", "2026-12-27", "--out", str(report))
-    assert "已完成" in report.read_text(encoding="utf-8")
+    assert "- [x] 12:00" in report.read_text(encoding="utf-8") and "已完成" in report.read_text(encoding="utf-8")
     run("log", "export", "--format", "json")
     run("log", "export", "--out", str(report), expect=4)
 
@@ -90,11 +120,31 @@ def check(exe: Path, home: Path) -> None:
     run("note", "update", note, "--title", "清单", "--pinned", "false")
     assert run("note", "show", note)["pinned"] is False
     run("note", "to-task", note)
-    timer = run("timer", "add", "--task", task, "--seconds", "90")["id"]
-    run("timer", "show", timer)
-    run("timer", "update", timer, "--title", "找项目组")
-    run("timer", "pause", timer)
-    run("timer", "resume", timer)
+    countdown = run("timer", "add", "--task", task, "--seconds", "900")
+    timer = countdown["id"]
+    assert countdown["tone"] == "brook"
+    simultaneous = run("batch", "--input", "-", stdin=[
+        {"command": "timer add", "at": "2099-12-30T10:30"},
+        {"command": "timer add", "at": "2099-12-30T10:30", "tone": "sky"},
+        {"command": "timer add", "seconds": 600, "tone": "none"}
+    ])
+    assert [t["tone"] for t in simultaneous] == ["dawn", "sky", "none"]
+    assert simultaneous[0]["title"] == "闹钟"
+    assert len(run("timer", "list", "--status", "running")) == 4
+    run("timer", "add", "--seconds", "900", "--tone", "bad", expect=2)
+    run("timer", "update", timer, "--tone", "file.wav", expect=2)
+    retired_tones = ("drip", "cricket", "beep", "buzzer")
+    for retired in retired_tones:
+        run("timer", "add", "--seconds", "900", "--tone", retired, expect=2)
+        run("timer", "update", timer, "--tone", retired, expect=2)
+    run("batch", "--input", "-", stdin=[{"command": "timer add", "seconds": 5, "tone": "drip"}], expect=2)
+    run("timer", "update", timer, "--snoozedAlarm", "true", expect=2)
+    assert run("timer", "update", timer, "--title", "找项目组")["endAt"] == countdown["endAt"]
+    paused = run("timer", "pause", timer)
+    edit = run("timer", "update", timer, "--tone", "sky")
+    assert edit["remaining"] == paused["remaining"] and edit["status"] == "paused"
+    assert run("timer", "resume", timer)["tone"] == "sky"
+    assert run("timer", "show", simultaneous[2]["id"])["tone"] == "none"
     run("config", "set", "priority", "P1")
     run("config", "get", "priority")
 
@@ -103,6 +153,13 @@ def check(exe: Path, home: Path) -> None:
     run("data", "export", "--out", str(backup))
     run("data", "import", "--in", str(backup), "--dry-run")
     saved = json.loads(backup.read_bytes())
+    invalid_tone = {**saved, "timers": [{**saved["timers"][0], "tone": "unknown"}]}
+    run("data", "import", "--in", "-", "--dry-run", stdin=invalid_tone, expect=2)
+    for invalid in (simultaneous[0], countdown):
+        invalid_snooze = {**saved, "timers": [{**invalid, "snoozedAlarm": True}]}
+        run("data", "import", "--in", "-", "--dry-run", stdin=invalid_snooze, expect=2)
+    invalid_auto = {**saved, "logs": [{**auto, "completed": True}]}
+    run("data", "import", "--in", "-", "--dry-run", stdin=invalid_auto, expect=2)
     for invalid in [
         {**saved, "Tasks": []},
         {**saved, "config": {**saved["config"], "Priority": "P0"}},
@@ -112,10 +169,55 @@ def check(exe: Path, home: Path) -> None:
     assert run("data", "status")["revision"] == saved["revision"]
     for group, key in [("note", note), ("log", log), ("timer", timer), ("task", task)]:
         run(group, "delete", key, "--yes")
+    assert not run("log", "show", follow["id"])["completed"]
     run("data", "import", "--in", "-", "--yes", stdin=backup.read_bytes())
+    assert run("log", "show", log)["completed"]
     assert len(run("task", "list")) == 2
     assert run("task", "show", task)["title"] == title
     assert run("timer", "show", timer)["taskId"] == task
+    assert run("timer", "show", timer)["tone"] == "sky"
+    assert run("timer", "show", simultaneous[2]["id"])["tone"] == "none"
+    # Load legacy rows directly as well as through the importer. A stored tone
+    # can appear before the mode, and reading it must not change its version.
+    old = [{"tone": tone, **{k: v for k, v in row.items() if k not in ("tone", "snoozedAlarm")}}
+           for row, tone in zip(run("timer", "list"), retired_tones)]
+    with sqlite3.connect(home / "worklog.sqlite3") as db:
+        db.executemany("UPDATE entries SET payload=? WHERE id=?",
+                       [(json.dumps(row), row["id"]) for row in old])
+    db.close()
+    defaults = {"alarm": "dawn", "countdown": "brook"}
+    for row in old:
+        loaded = run("timer", "show", row["id"])
+        assert loaded["tone"] == defaults[row["mode"]] and loaded["version"] == row["version"]
+    run("data", "import", "--in", "-", "--yes", stdin={**saved, "timers": old})
+    assert all(t["tone"] == defaults[t["mode"]] for t in run("timer", "list"))
+    for row in saved["timers"]:
+        row.pop("tone")
+        row.pop("snoozedAlarm")
+    run("data", "import", "--in", "-", "--yes", stdin=saved)
+    assert run("timer", "show", timer)["tone"] == "brook"
+    assert run("timer", "show", simultaneous[1]["id"])["tone"] == "dawn"
+
+    # Import a due alarm to test chained snoozes without waiting five minutes.
+    def mark_due(row):
+        due = {**row, "status": "finished", "notice": True, "remaining": 0, "finishedAt": row["endAt"]}
+        other = [entry for entry in saved["timers"] if entry["id"] != row["id"]]
+        run("data", "import", "--in", "-", "--yes", stdin={**saved, "timers": [due, *other]})
+
+    due_alarm = simultaneous[1]
+    mark_due(due_alarm)
+    delayed = run("timer", "snooze", due_alarm["id"])
+    assert delayed["tone"] == "sky" and delayed["snoozedAlarm"] and delayed["mode"] == "countdown"
+    assert delayed["duration"] == 300000 and "loops" not in delayed
+    assert run("timer", "pause", delayed["id"])["snoozedAlarm"]
+    assert run("timer", "resume", delayed["id"])["snoozedAlarm"]
+    delayed = run("timer", "update", delayed["id"], "--tone", "brook")
+    assert delayed["snoozedAlarm"] and delayed["tone"] == "brook"
+    mark_due(delayed)
+    repeated = run("timer", "snooze", delayed["id"])
+    assert repeated["snoozedAlarm"] and repeated["tone"] == "brook"
+    assert not run("timer", "update", repeated["id"], "--at", "2099-12-30T12:00", "--dry-run")["snoozedAlarm"]
+    assert not run("timer", "update", repeated["id"], "--seconds", "300")["snoozedAlarm"]
 
     # Distinct writers must not lose data. Identical retries must converge on one record.
     with ThreadPoolExecutor(max_workers=5) as pool:
@@ -154,20 +256,21 @@ def check(exe: Path, home: Path) -> None:
     run(*batch, "--if-version", str(revision), stdin=rows, expect=4)
     assert len(run("task", "list")) == 14
     result = run(*batch, stdin=[
-        {"command": "task update", "id": added[0]["id"], "status": "tracking"},
+        {"command": "task update", "id": added[0]["id"], "status": "doing"},
         {"command": "task show", "id": added[0]["id"]},
         {"command": "note delete", "id": added[1]["id"], "yes": True},
     ])
-    assert result[1]["status"] == "tracking" and result[2]["deleted"] == added[1]["id"]
+    assert result[1]["status"] == "doing" and result[2]["deleted"] == added[1]["id"]
     revision = run("data", "status")["revision"]
     run(*batch, stdin=[{"command": "note list"}, {"command": "task list"}])
     assert run("data", "status")["revision"] == revision
-    alarm = run("timer", "add", "--seconds", "1")
+    short = run("timer", "add", "--seconds", "1", "--tone", "dawn")
     sleep(1.1)
-    preview = run("timer", "snooze", alarm["id"], "--dry-run")
-    assert run("data", "status")["revision"] == alarm["version"]
-    assert run("timer", "snooze", alarm["id"])["id"] == preview["id"]
-    assert not run("timer", "show", alarm["id"])["notice"]
+    preview = run("timer", "snooze", short["id"], "--dry-run")
+    assert run("data", "status")["revision"] == short["version"]
+    snoozed = run("timer", "snooze", short["id"])
+    assert snoozed["id"] == preview["id"] and snoozed["tone"] == "dawn" and not snoozed["snoozedAlarm"]
+    assert not run("timer", "show", short["id"])["notice"]
 
     # Work in an isolated project so the order is independent of the concurrent writers above.
     project = "手动排序验证"
@@ -232,7 +335,20 @@ def check(exe: Path, home: Path) -> None:
     assert order() == [c, b, a]
     ordered.pop("taskOrder")
     ordered["config"].pop("taskSort")
+    for row in ordered["logs"]:
+        row.pop("completed")
+    # Old backups may also refer to retired states in a completed task's reopen fields.
+    legacy = {row["id"]: row for row in ordered["tasks"]}
+    legacy[a].update(status="waiting", progress=40)
+    legacy[b]["status"] = "tracking"
+    legacy[c].update(status="done", progress=100, prevStatus="tracking", prevProgress=35)
     run("data", "import", "--in", "-", "--yes", stdin=ordered)
+    assert not run("log", "show", log)["completed"]
+    assert order("--status", "doing") == [b, a]
+    assert run("task", "show", a)["progress"] == 40
+    assert run("task", "show", c)["status"] == "done"
+    reopened = run("task", "reopen", c)
+    assert reopened["status"] == "doing" and reopened["progress"] == 35
     assert order() == [b, c, a]
 
 

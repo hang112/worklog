@@ -12,6 +12,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Worklog.Core;
 using Forms = System.Windows.Forms;
@@ -27,6 +28,7 @@ internal sealed partial class MainWindow : Window
     readonly DispatcherTimer clearNotice = new() { Interval = TimeSpan.FromSeconds(3) };
     readonly Dictionary<string, Reminder> alerts = new();
     readonly Forms.NotifyIcon tray;
+    readonly DesktopCompanion companion;
     readonly Grid root = new();
     readonly Border header = new(), footer = new();
     readonly StackPanel rows = new();
@@ -59,8 +61,9 @@ internal sealed partial class MainWindow : Window
     readonly Popup popup = new() { AllowsTransparency = true, StaysOpen = false, PopupAnimation = PopupAnimation.None };
     State state;
     string view = "all", query = "";
-    readonly List<string> labels = ["全部任务", "今日截止", "已逾期", "待办", "进行中", "等反馈", "持续跟踪", "已完结"];
-    readonly string[] filters = ["all", "today", "late", "todo", "doing", "waiting", "tracking", "done"];
+    readonly string[] labels = ["全部任务", "今日截止", "已逾期", .. Store.StatusNames.Values];
+    readonly string[] filters = ["all", "today", "late", .. Store.StatusNames.Keys];
+    Dictionary<string, LogEntry[]> currentUpdates = new();
     TextBlock count = Text("0", 10.5, "#B9BDCA", true);
     TextBlock? remaining;
     TimerItem? activeTimer;
@@ -78,7 +81,7 @@ internal sealed partial class MainWindow : Window
         Title = "Worklog";
         ShowInTaskbar = false;
         WindowStartupLocation = WindowStartupLocation.Manual;
-        WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize;
+        WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.CanMinimize;
         Background = Brushes.Transparent; AllowsTransparency = true;
         FontFamily = new FontFamily("Segoe UI, Microsoft YaHei UI"); FontSize = 12;
         Foreground = B(Ink); UseLayoutRounding = true; SnapsToDevicePixels = true;
@@ -96,16 +99,18 @@ internal sealed partial class MainWindow : Window
         }
         root.RowDefinitions.Add(new() { Height = new GridLength(45) });
         root.RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
+        root.RowDefinitions.Add(new() { Height = GridLength.Auto });
         root.RowDefinitions.Add(new() { Height = new GridLength(33) });
         foreach (var (edge, top) in new[] { (header, true), (footer, false) })
         {
             edge.Background = B(Bar); edge.BorderBrush = B(Line);
             edge.CornerRadius = top ? new CornerRadius(11, 11, 0, 0) : new CornerRadius(0, 0, 11, 11);
             edge.BorderThickness = top ? new Thickness(0, 0, 0, 1) : new Thickness(0, 1, 0, 0);
-            edge.Padding = new Thickness(10, 0, 10, 0); Grid.SetRow(edge, top ? 0 : 2); root.Children.Add(edge);
+            edge.Padding = new Thickness(10, 0, 10, 0); Grid.SetRow(edge, top ? 0 : 3); root.Children.Add(edge);
         }
         ConfigureTitleBar();
         ConfigureFooter();
+        ConfigureTimerList();
         scroll.Background = Brushes.Transparent;
         scroll.Content = rows;
         ConfigureTaskDrag();
@@ -128,16 +133,21 @@ internal sealed partial class MainWindow : Window
         menu.Items.Add("定时器", null, (_, _) => { Reveal(); ActionSafe(() => Editors.TimerForm(this, store)); });
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add("退出 Worklog", null, (_, _) => Quit());
+        // Use the same multi-size artwork for the window, title bar and notification area.
+        using var iconData = typeof(MainWindow).Assembly.GetManifestResourceStream("Worklog.ico")!;
+        var icons = new IconBitmapDecoder(iconData, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+        Icon = icons.Frames.MaxBy(frame => frame.PixelWidth);
+        iconData.Position = 0;
         tray = new Forms.NotifyIcon
         {
             Text = "Worklog",
-            Icon = System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!)
-            ?? System.Drawing.SystemIcons.Application,
+            Icon = new System.Drawing.Icon(iconData, Forms.SystemInformation.SmallIconSize),
             ContextMenuStrip = menu,
             Visible = true
         };
         tray.MouseClick += (_, e) => { if (e.Button == Forms.MouseButtons.Left) Reveal(); };
         tray.BalloonTipClicked += (_, _) => Reveal();
+        companion = new DesktopCompanion(this);
         DrawHeader(); RenderState();
         heartbeat.Tick += (_, _) => Tick();
         heartbeat.Start();
@@ -146,9 +156,12 @@ internal sealed partial class MainWindow : Window
     void SystemEventsSetup()
     {
         Loaded += (_, _) => Fit();
+        DpiChanged += (_, _) => Dispatcher.BeginInvoke(Fit);
         Closed += (_, _) =>
         {
-            heartbeat.Stop(); clearNotice.Stop(); tray.Visible = false; tray.Dispose();
+            heartbeat.Stop(); clearNotice.Stop(); tray.Visible = false;
+            TimerSounds.StopAll();
+            tray.Icon?.Dispose(); tray.Dispose();
             hideSignal.Dispose(); quitSignal.Dispose();
         };
         Closing += (_, e) =>
@@ -169,6 +182,7 @@ internal sealed partial class MainWindow : Window
         popup.IsOpen = false;
         if (!IsEnabled) return;
         EndTaskDrag(false);
+        CollapseTimers();
         Hide();
         ShowInTaskbar = false;
     }
@@ -188,12 +202,14 @@ internal sealed partial class MainWindow : Window
             var transform = target.TransformFromDevice;
             area = new Rect(transform.Transform(new Point(device.Left, device.Top)), transform.Transform(new Point(device.Right, device.Bottom)));
         }
-        Height = Math.Min(area.Height, 80 + 32 * Math.Clamp(state.Tasks.Count(x => x.Status != "done"), 10, 15));
+        int listHeight = state.Tasks.Where(t => t.Status != "done").Sum(t => RowHeight(t));
+        double clearance = companion.Enabled && IsVisible ? companion.Clearance : 0;
+        Height = Math.Min(Math.Max(0, area.Height - clearance), 80 + Math.Clamp(listHeight, 320, 480));
         // Wait for a real HWND before constraining saved coordinates to a monitor.
         if (!IsVisible) return;
         if (Left + Width < area.Left || Left > area.Right) Left = area.Right - Width - 18;
         Left = Math.Clamp(Left, area.Left, Math.Max(area.Left, area.Right - Width));
-        Top = Math.Clamp(Top, area.Top, Math.Max(area.Top, area.Bottom - Height));
+        Top = Math.Clamp(Top, area.Top + clearance, Math.Max(area.Top + clearance, area.Bottom - Height));
     }
     void UpdateScroll()
     {
@@ -226,6 +242,8 @@ internal sealed partial class MainWindow : Window
     }
     void RenderState()
     {
+        currentUpdates = state.TaskUpdates()
+            .GroupBy(l => l.TaskId).ToDictionary(g => g.Key, g => g.ToArray());
         SyncPin();
         Fit(); DrawRows(); DrawFooter();
     }
@@ -242,6 +260,9 @@ internal sealed partial class MainWindow : Window
         try
         {
             Reload();
+            // A blur save can run during MouseDown on a neighbouring control. Let that
+            // click finish before replacing its target with a fresh task row.
+            if (refreshRows && !editingProgress && Mouse.Captured == null) DrawRows();
             long now = Store.Now;
             if (state.Timers.Any(t => t.Status == "running" && t.EndAt <= now)) { store.ExpireTimers(); Reload(); }
             if (lastMinute.Minute != DateTime.Now.Minute || lastMinute.Date != DateTime.Today) { lastMinute = DateTime.Now; DrawRows(); }
@@ -303,10 +324,14 @@ internal sealed partial class MainWindow : Window
     void Deliver()
     {
         var area = SystemParameters.WorkArea;
-        var pending = state.Timers.Where(t => t.Notice && t.Status == "finished").OrderBy(t => t.FinishedAt)
-            .Take(Math.Max(1, (int)(area.Height - 8) / 126)).ToList();
+        var due = state.Timers.Where(t => t.Notice && t.Status == "finished").OrderBy(t => t.FinishedAt).ToList();
+        var pending = due.Take(Math.Max(1, (int)(area.Height - 8) / 126)).ToList();
+        TimerSounds.Update(pending, state.Config.Sound, due);
         foreach (var (id, w) in alerts.ToArray())
-            if (!pending.Any(t => t.Id == id && t.Version == w.TimerVersion)) { w.Close(); alerts.Remove(id); }
+            if (!pending.Any(t => t.Id == id && t.Version == w.TimerVersion))
+            {
+                w.Close(); alerts.Remove(id);
+            }
         for (int i = 0; i < pending.Count; i++)
         {
             var t = pending[i];
@@ -319,8 +344,7 @@ internal sealed partial class MainWindow : Window
                     if (action != "open") Dispatcher.BeginInvoke(new Action(Deliver));
                 });
                 alerts.Add(t.Id, w);
-                if (state.Config.Sound) System.Media.SystemSounds.Asterisk.Play();
-                if (state.Config.Notify && !IsVisible) tray.ShowBalloonTip(5000, "Worklog · 提醒", t.Title, Forms.ToolTipIcon.Info);
+                if (state.Config.Notify && !IsVisible) TrayBalloon.ShowSilent(tray, t.Title);
             }
             w.Left = area.Right - 316; w.Top = area.Bottom - 132 - i * 126;
             if (!w.IsVisible) w.Show();

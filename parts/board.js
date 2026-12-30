@@ -1,6 +1,5 @@
 let dateTab='all',layout='board',sortBy='default',boardFilter={priority:'',project:''};
 const getTask=id=>db.tasks.find(t=>t.id===id);
-const taskLogs=id=>db.logs.filter(l=>l.taskId===id).sort((a,b)=>b.createdAt-a.createdAt);
 const dueTime=t=>t.due?Date.parse(t.due):Infinity;
 const overdue=t=>t.status!=='done'&&dueTime(t)<Date.now();
 const today=t=>t.due.slice(0,10)===dayKey();
@@ -38,12 +37,12 @@ function lane(k,tasks){
  <button class="lane-add row" onclick="taskForm('','${k}')">${icon('plus',15)} 添加任务</button></section>`
 }
 function taskCard(t){
- const logs=taskLogs(t.id).length;
+ const logs=taskLogs(t.id).filter(l=>!l.completed).length;
  return `<article class="task-card" tabindex="0" role="button" draggable="true" aria-label="查看任务 ${esc(t.title)}" onclick="taskForm('${t.id}')" onkeydown="if(['Enter',' '].includes(event.key)&&event.target===this){event.preventDefault();this.click()}" ondragstart="startDrag(event,'${t.id}')" ondragend="endDrag()">
  <div class="card-head row">${badge(t.priority)}<span class="project ellipsis">${esc(t.project||'未分组')}</span><button class="icon-btn more" aria-label="任务操作" title="任务操作" onclick="event.stopPropagation();taskMenu(this,'${t.id}')">${icon('ellipsis',18)}</button></div>
  <h3>${esc(t.title)}</h3>${t.description?`<p class="card-description">${esc(t.description)}</p>`:''}
  ${progressHTML(t)}
- <div class="card-footer between">${dueLabel(t)}<span class="row comments" title="跟进记录">${icon('message-square',13)}${logs}</span></div>
+ <div class="card-footer between">${dueLabel(t)}<span class="row comments" title="进展记录">${icon('message-square',13)}${logs}</span></div>
  </article>`
 }
 function taskTable(tasks,done=false){
@@ -62,7 +61,7 @@ function filterPopup(button){
 function sortMenu(btn){popup(btn,Object.entries(sortLabels).map(([k,v])=>item(v,k===sortBy?'check':'arrow-up-down',`sortBy='${k}';render()`,k===sortBy?'active':'')).join(''))}
 function taskMenu(btn,id){
  const t=getTask(id);
- popup(btn,item('查看 / 编辑','square-pen',`taskForm('${id}')`)+item('写跟进日志','notebook-pen',`logForm('','${id}')`)+item('创建提醒','alarm-clock',`taskTimer('${id}')`)+'<hr>'+
+ popup(btn,item('查看 / 编辑','square-pen',`taskForm('${id}')`)+item('记进展','notebook-pen',`logForm('','${id}')`)+item('创建提醒','alarm-clock',`taskTimer('${id}')`)+'<hr>'+
  (t.status==='done'?item('重新打开','archive-restore',`reopen('${id}')`):item('标记完结','circle-check-big',`complete('${id}')`)+states.filter(k=>k!==t.status).map(k=>item('移至'+stateNames[k],stateIcons[k],`moveTask('${id}','${k}')`)).join(''))+'<hr>'+item('删除任务','trash-2',`removeTask('${id}')`,'danger'))
 }
 let dragging='';

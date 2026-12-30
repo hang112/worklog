@@ -19,7 +19,7 @@ internal sealed class Reminder : Window
     {
         this.respond = respond;
         TimerVersion = item.Version;
-        Title = "Worklog · " + (item.Mode == "alarm" ? "定时提醒" : "计时结束");
+        Title = "Worklog · " + (item.Mode == "alarm" ? "闹钟" : "计时结束");
         Width = 300;
         Height = 118;
         WindowStartupLocation = WindowStartupLocation.Manual;

@@ -13,7 +13,7 @@ $wl = (Resolve-Path .\dist\worklog.exe).Path
 $result = & $wl task add --title '核对交付范围' --priority P1 --progress 40 --status doing --json | ConvertFrom-Json
 if (-not $result.ok) { throw $result.error.message }
 $id = $result.data.id
-& $wl task update $id --status waiting --progress 60 --follow '已发给产品，请对方确认范围'
+& $wl task update $id --progress 60 --follow '已发给产品，请对方确认范围'
 & $wl timer add --task $id --title '跟进交付日期' --seconds 600
 & $wl log list --task $id
 & $wl task done $id
@@ -103,7 +103,7 @@ if ($LASTEXITCODE -ne 0) { throw '预览失败' }
 ### 任务与跟进
 
 ```text
-worklog task list --status waiting --priority P1
+worklog task list --status doing --priority P1
 worklog task list --due overdue
 worklog task show T001
 worklog task add --title "准备周报" --project "团队" --description "汇总本周产出"
@@ -113,7 +113,19 @@ worklog task done T001
 worklog task reopen T001
 ```
 
-状态为 `todo` 待办、`doing` 进行中、`waiting` 等反馈、`tracking` 持续跟踪、`done` 已完结。列表默认 `active` 返回全部未完结任务，`--status all` 包含已完结。支持 `--project`、`--query` 和 `--due today|overdue|日期`。P0 优先级最高，P3 最低。进度为 0 到 100 的整数，100 自动完结。`--follow` 随任务写入一条跟进日志。
+任务状态只有 `todo` 待办、`doing` 进行中、`done` 已完结。读取旧数据或导入旧备份时，原来的「等反馈」和「持续跟踪」都归入「进行中」，进度和跟进记录保留。
+
+列表默认 `active` 返回全部未完结任务，`--status all` 包含已完结。支持 `--project`、`--query` 和 `--due today|overdue|日期`。P0 优先级最高，P3 最低。进度为 0 到 100 的整数，100 自动完结。
+
+`--follow` 随任务写入一条进展。`worklog log list --task T001` 按记录时间从新到旧返回该任务的记录。筛选 `kind` 为 `manual` 的记录即可查看所有手写进展。
+
+```powershell
+(& $wl log list --task T001 | ConvertFrom-Json).data |
+    Where-Object { $_.kind -eq 'manual' } |
+    Select-Object id, text, completed, version
+```
+
+用 `worklog log update L003 --completed true` 完成指定进展，传 `false` 可撤销。可用该条进展的 `version` 做 `--if-version` 校验。此操作不改变任务状态、百分比或进展顺序。旧记录默认未完成。自动日志和未关联任务的日志不支持此操作，解除任务关联后会清除完成标记。
 
 ### 手动排任务
 
@@ -147,8 +159,10 @@ worklog log list --date 2026-12-29 --query "交付"
 worklog log export --from 2026-12-21 --to 2026-12-27 --format md --out "本周.md"
 worklog note add --title "评审" --text "补充口径" --color green --pinned true
 worklog note to-task N001 --title "更新验收口径"
-worklog timer add --title "站起来走走" --seconds 600
-worklog timer add --title "回访" --task T001 --at 2027-01-08T16:00
+worklog timer add --title "站起来走走" --seconds 600 --tone brook
+worklog timer add --title "回访" --task T001 --at 2027-01-08T16:00 --tone dawn
+worklog timer update R001 --tone sky
+worklog timer list --status running
 worklog timer pause R001
 worklog timer resume R001
 worklog timer snooze R001
@@ -157,7 +171,11 @@ worklog timer dismiss R001
 
 日志可单独记录，`--task` 用于关联任务，`--at` 用于补记或更改时间。查询和导出支持按任务、关键字、指定日期或日期范围筛选，`--from` 至 `--to` 包含首尾两天。导出格式可选 `md` 或 `json`。便签支持 yellow、green、blue、pink、purple，转任务会保留原便签。
 
-倒计时使用 `--seconds` 设置 1 到 359999 个整数秒，定时提醒使用未来的 `--at`，两者只能选一个。仅倒计时可暂停。到点后使用 `snooze` 延后 5 分钟，`dismiss` 关闭提醒。CLI 在新增、重设、恢复、延后计时器或导入活动提醒后会尝试启动同目录的 `Worklog.Desktop.exe --background`。请保留完整发布目录。
+倒计时使用 `--seconds` 设置 1 到 359999 个整数秒，闹钟使用未来的 `--at`，两者只能选一个。可以同时运行多个闹钟和倒计时，只有倒计时可暂停。到点后使用 `snooze` 延后 5 分钟，`dismiss` 关闭提醒。CLI 在新增、重设、恢复、延后计时器或导入活动提醒后会尝试启动同目录的 `Worklog.Desktop.exe --background`。请保留完整发布目录。
+
+用 `--tone` 为每项单独选择铃声。可选 `dawn`（晨光，闹钟默认）、`brook`（溪石，倒计时默认）、`sky`（晴空）和 `none`（无）。旧数据中未指定或已下架的铃声按类型使用默认值，静音设置保留。单独修改铃声会保留原有时间和暂停状态。`worklog config set sound false` 关闭所有到期铃声，保留提醒弹窗。
+
+闹钟到点后循环响铃，普通倒计时结束时只响一次。`snooze` 会新建一个 5 分钟倒计时并沿用原铃声。闹钟的延后项返回 `snoozedAlarm: true`，仍会循环响铃。重新指定 `--at` 或 `--seconds` 后按新类型提醒。
 
 ## 设置、备份与恢复
 

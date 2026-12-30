@@ -20,6 +20,8 @@ internal sealed partial class MainWindow
         if (e.Key == Key.Escape)
         {
             if (popup.IsOpen) popup.IsOpen = false;
+            else if (timerPanel.Options.IsOpen) timerPanel.Options.IsOpen = false;
+            else if (TimersExpanded) CollapseTimers();
             else if (editing) { DrawHeader(); DrawRows(); }
             else if (view != "all") SetView("all");
             else Conceal();
@@ -64,7 +66,7 @@ internal sealed partial class MainWindow
             var value = field.Text.Trim();
             if (value.Length == 0) { field.Focus(); return; }
             var args = new Dictionary<string, string> { { "title", value } };
-            if (view is "todo" or "doing" or "waiting" or "tracking") args["status"] = view;
+            if (view is "todo" or "doing") args["status"] = view;
             if (view == "today") args["due"] = DateTime.Today.ToString("yyyy-MM-dd") + "T18:00";
             var created = (TaskItem)store.Execute("task add", null, args);
             if (view is "done" or "late") view = "all";
@@ -106,8 +108,12 @@ internal sealed partial class MainWindow
         "today" => t.Status != "done" && t.Due.StartsWith(DateTime.Today.ToString("yyyy-MM-dd")),
         _ => t.Status == key
     };
+    bool editingProgress, refreshRows;
     void DrawRows()
     {
+        // Background refreshes (including the minute tick) must not replace an active editor.
+        if (editingProgress) { refreshRows = true; return; }
+        refreshRows = false;
         bool Filter(TaskItem t) => Match(t, view) && (query == "" ||
             string.Join(' ', t.Title, t.Description, t.Project, t.Id).Contains(query, StringComparison.OrdinalIgnoreCase));
         if (draggingTask) return;
@@ -127,13 +133,40 @@ internal sealed partial class MainWindow
         }
         foreach (var t in displayed) rows.Children.Add(MakeRow(t));
     }
+    const int TaskHeadingHeight = 28;
+    int RowHeight(TaskItem task) => currentUpdates.TryGetValue(task.Id, out var updates)
+        ? TaskHeadingHeight + ProgressRow.Height * updates.Length : TaskRowHeight;
+
     FrameworkElement MakeRow(TaskItem t)
     {
         var line = GridOf(22, -1, 32, 40);
-        line.Height = TaskRowHeight; line.Margin = new Thickness(9, 0, 9, 0); line.Tag = t.Id;
+        line.Height = RowHeight(t); line.Margin = new Thickness(9, 0, 9, 0); line.Tag = t.Id;
         line.Background = Brushes.Transparent;
         var divider = new Border { Background = B("#292B30"), Height = 1, VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false };
         Grid.SetColumnSpan(divider, 3); Panel.SetZIndex(divider, -1); Place(line, 1, divider);
+        if (currentUpdates.TryGetValue(t.Id, out var updates))
+        {
+            line.RowDefinitions.Add(new() { Height = new GridLength(TaskHeadingHeight) });
+            line.RowDefinitions.Add(new());
+            Grid.SetRow(divider, 1);
+            var list = new StackPanel();
+            foreach (var entry in updates)
+            {
+                var time = DateTimeOffset.FromUnixTimeMilliseconds(entry.CreatedAt).LocalDateTime;
+                string stamp = time.ToString(time.Date == DateTime.Today ? "HH:mm" : "MM-dd", CultureInfo.InvariantCulture);
+                var open = Btn(Text(stamp, 10.5, Muted), "查看进展 · " + t.Title,
+                    () => ActionSafe(() => Editors.TaskHistory(this, store, t.Id, entry.Completed)), 40, ProgressRow.Height);
+                AutomationProperties.SetAutomationId(open, "History_" + entry.Id);
+                list.Children.Add(ProgressRow.Create(entry, store, ActionSafe,
+                    () => ActionSafe(() => ProgressRow.SetCompleted(store, entry, !entry.Completed)), open, compact: true,
+                    editingChanged: active =>
+                    {
+                        editingProgress = active;
+                        line.Height = active ? double.NaN : TaskHeadingHeight + updates.Length * ProgressRow.Height;
+                    }));
+            }
+            Grid.SetRow(list, 1); Grid.SetColumnSpan(list, 4); Place(line, 0, list);
+        }
         string tone = Tone(t.Status);
         bool done = t.Status == "done";
         var status = Glyph(t.Status, tone, 14);
@@ -169,8 +202,18 @@ internal sealed partial class MainWindow
         }
         line.MouseEnter += (_, _) => Hover(true);
         line.MouseLeave += (_, _) => Hover(false);
-        line.PreviewMouseLeftButtonDown += (_, e) => PrepareTaskDrag(line, e.GetPosition(scroll));
-        line.PreviewMouseRightButtonUp += (_, e) => { e.Handled = true; ItemMenu(line, t); };
+        line.PreviewMouseLeftButtonDown += (_, e) =>
+        {
+            // Progress selection and completion must never initiate a task reorder.
+            if (updates != null && e.GetPosition(line).Y >= TaskHeadingHeight) return;
+            PrepareTaskDrag(line, e.GetPosition(scroll));
+        };
+        line.PreviewMouseRightButtonUp += (_, e) =>
+        {
+            if (Keyboard.FocusedElement is ProgressRow.Editor field && field.IsMouseOver) return;
+            e.Handled = true;
+            ItemMenu(line, t);
+        };
         return line;
     }
     void Patch(TaskItem t, string key, string value)

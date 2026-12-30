@@ -10,11 +10,14 @@
     <Nullable>enable</Nullable>
     <!-- WPF is the entry point. The manifest sets DPI awareness before creating any HWND. -->
     <NoWarn>$(NoWarn);WFO0003</NoWarn>
-    <ApplicationIcon Condition="Exists('worklog.ico')">worklog.ico</ApplicationIcon>
+    <ApplicationIcon>worklog.ico</ApplicationIcon>
     <ApplicationManifest Condition="Exists('app.manifest')">app.manifest</ApplicationManifest>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="worklog.ico" LogicalName="Worklog.ico" />
     <EmbeddedResource Include="Assets/*.svg" LogicalName="Worklog.%(Filename).svg" />
+    <EmbeddedResource Include="Assets/TimerSounds/*.wav" LogicalName="Worklog.TimerSounds.%(Filename).wav" />
+    <EmbeddedResource Include="Assets/Companions/furina/*" LogicalName="Worklog.Companions.furina.%(Filename)%(Extension)" />
     <ProjectReference Include="../Core/Core.csproj"/>
     <InternalsVisibleTo Include="Worklog.NativeChecks" />
   </ItemGroup>

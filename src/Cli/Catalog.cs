@@ -1,3 +1,5 @@
+using Worklog.Core;
+
 namespace Worklog.Cli;
 
 // The parser and machine-readable schema must agree about command names and fields.
@@ -11,7 +13,7 @@ internal static class Catalog
 {
     private const string TaskFields = "title description project priority status progress due follow";
     private static readonly string[] TaskSorts = ["manual", "priority", "due", "status", "progress", "recent"];
-    private const string TimerFields = "title task seconds at";
+    private const string TimerFields = "title task seconds at tone";
     private const string NoteFields = "title text pinned color";
 
     internal static readonly Dictionary<string, Command> Commands = new()
@@ -32,7 +34,7 @@ internal static class Catalog
         ["log list"] = new("按任务、日期或关键字查询日志", "", "task date from to query"),
         ["log show"] = new("查看日志", "id"),
         ["log add"] = new("追加日志，必填 text", "", "text task at", true),
-        ["log update"] = new("修改日志", "id", "text task at", true),
+        ["log update"] = new("修改日志，completed 仅适用于关联任务的手写进展", "id", "text task at completed", true),
         ["log delete"] = new("删除日志", "id", "yes", true),
         ["log export"] = new("按本地日期区间导出日志", "", "task date from to query format out"),
         ["note list"] = new("查询便签", "", "query pinned"),
@@ -43,7 +45,7 @@ internal static class Catalog
         ["note delete"] = new("删除便签", "id", "yes", true),
         ["timer list"] = new("查询计时器", "", "task status"),
         ["timer show"] = new("查看计时器", "id"),
-        ["timer add"] = new("启动倒计时或设置定时提醒，seconds 与 at 二选一", "", TimerFields, true),
+        ["timer add"] = new("启动倒计时或设置闹钟，seconds 与 at 二选一", "", TimerFields, true),
         ["timer update"] = new("修改提醒，指定 seconds 或 at 会重新计时", "id", TimerFields, true),
         ["timer pause"] = new("暂停倒计时", "id", "", true),
         ["timer resume"] = new("恢复倒计时", "id", "", true),
@@ -77,8 +79,9 @@ internal static class Catalog
             "priority" => ["P0", "P1", "P2", "P3"],
             "sort" => TaskSorts,
             "status" when command == "timer list" => ["running", "paused", "finished"],
-            "status" when command == "task list" => ["active", "all", "todo", "doing", "waiting", "tracking", "done"],
-            "status" => ["todo", "doing", "waiting", "tracking", "done"],
+            "tone" => [.. Store.ToneNames.Keys],
+            "status" when command == "task list" => ["active", "all", .. Store.StatusNames.Keys],
+            "status" => [.. Store.StatusNames.Keys],
             "color" => ["yellow", "green", "blue", "pink", "purple"],
             "key" when command == "config get" => ["priority", "taskSort", "autoLog", "sound", "notify", "topmost", "quotaMinutes", "quotaServer"],
             "key" => ["priority", "taskSort", "autoLog", "sound", "notify", "topmost", "quotaMinutes"],
@@ -107,7 +110,7 @@ internal static class Catalog
         string type = name switch
         {
             "if-version" => "integer",
-            "pinned" => "boolean",
+            "pinned" or "completed" => "boolean",
             "date" or "from" or "to" => "YYYY-MM-DD",
             "at" => "YYYY-MM-DDTHH:mm",
             "due" when command == "task list" => "today | overdue | YYYY-MM-DD",

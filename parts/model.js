@@ -9,14 +9,18 @@ const dayName=value=>{const d=new Date(value);return `${d.getMonth()+1}月${d.ge
 const fullDate=value=>dayKey(value)+' '+hourMin(value);
 const dateInput=ms=>dayKey(ms)+'T'+hourMin(ms);
 const shortDate=(v)=>dayKey(v)===dayKey()?'今天':dayKey(v)===offsetDay(-1)?'昨天':dayKey(v)===offsetDay(1)?'明天':dayName(v);
-const stateNames={todo:'待办',doing:'进行中',waiting:'等反馈',tracking:'持续跟踪',done:'已完结'};
-const stateIcons={todo:'circle-dashed',doing:'chart-pie',waiting:'clock-3',tracking:'radar',done:'circle-check'};
-const states=Object.keys(stateNames).slice(0,-1);
+const stateNames={todo:'待办',doing:'进行中',done:'已完结'};
+const stateIcons={todo:'circle-dashed',doing:'chart-pie',done:'circle-check'};
+const states=Object.keys(stateNames).filter(k=>k!=='done');
 const priorities=['P0','P1','P2','P3'];
 const noteColors={yellow:'杏黄',green:'薄荷',blue:'雾蓝',pink:'樱粉',purple:'淡紫'};
 const storageKey='worklog.prototype.v1';
 const kinds={T:'tasks',L:'logs',N:'notes',R:'timers'};
 const defaultConfig={notify:false,sound:false,priority:'P2',autoLog:true};
+const timerTones={dawn:'晨光',brook:'溪石',sky:'晴空',none:'无'};
+const defaultTimerTone=mode=>mode==='alarm'?'dawn':'brook';
+const timerTone=t=>typeof t.tone==='string'&&Object.hasOwn(timerTones,t.tone)?t.tone:defaultTimerTone(t.mode);
+const isAlarmNotice=t=>t.mode==='alarm'||t.snoozedAlarm===true;
 let storageOK=true;
 function sampleAccounts(){
  const account=(id,name,platform,sample,windows)=>{
@@ -39,11 +43,11 @@ function demoData(){
  ['优化素材库检索性能','排查大批量素材加载慢的问题，优化首屏响应。','素材平台','P0','doing',65,0,'16:30'],
  ['工作台交互原型设计','完成任务详情和快捷操作流程。','产品设计','P1','doing',40,1,'18:00'],
  ['接入自动化构建流程','配置测试环境，验证发布脚本。','基础工程','P2','doing',25,4,'12:00'],
- ['确认接口联调排期','已发联调清单，等后端确认可用时间。','开放平台','P1','waiting',80,-1,'18:00'],
- ['收集设计评审反馈','已同步最新设计稿，等待产品组评审意见。','产品设计','P2','waiting',60,1,'15:00'],
- ['申请测试环境权限','','基础工程','P2','waiting',50,2,'12:00'],
- ['跟踪新版本上线表现','持续观察崩溃率和接口耗时，每日同步数据。','素材平台','P1','tracking',70,2,'18:00'],
- ['跟进 AI 工具使用情况','每周汇总各组的使用反馈和额度消耗。','团队协作','P2','tracking',35,6,'17:00'],
+ ['确认接口联调排期','已发联调清单，等后端确认可用时间。','开放平台','P1','doing',80,-1,'18:00'],
+ ['收集设计评审反馈','已同步最新设计稿，等待产品组评审意见。','产品设计','P2','doing',60,1,'15:00'],
+ ['申请测试环境权限','','基础工程','P2','doing',50,2,'12:00'],
+ ['跟踪新版本上线表现','持续观察崩溃率和接口耗时，每日同步数据。','素材平台','P1','doing',70,2,'18:00'],
+ ['跟进 AI 工具使用情况','每周汇总各组的使用反馈和额度消耗。','团队协作','P2','doing',35,6,'17:00'],
  ['完成登录页适配','桌面和移动端验证通过。','产品设计','P2','done',100,-1,'19:30'],
  ['更新素材分类规范','补齐命名规则。','素材平台','P1','done',100,0,'15:00']
  ];
@@ -51,14 +55,14 @@ function demoData(){
    id:'T'+String(i+1).padStart(3,'0'),title,description,project,priority,status,progress,due:offsetDay(delta)+'T'+time,createdAt:now-(6+i)*86400000,updatedAt:now-i*720000,completedAt:status==='done'?now-(i===11?86400000:2200000):0,prevStatus:'doing',prevProgress:70
  }));
  const notes=[
- ['评审会要点','周四下午 3 点，准备新版工作台原型。\n\n· 确认首页信息层级\n· 演示等反馈与持续跟踪\n· 确定下期排期','yellow',true],
+ ['评审会要点','周四下午 3 点，准备新版工作台原型。\n\n· 确认首页信息层级\n· 演示任务进展和历史记录\n· 确定下期排期','yellow',true],
  ['素材库优化思路','缩略图按需加载，保留最近使用的筛选条件。关注弱网下的首屏表现。','green',false],
  ['周报备忘','本周交付、风险和下周计划。附上接口响应时间的对比结果。','blue',false],
  ['快捷操作','Ctrl + K  全局搜索\nN  新建任务\nB  新建便签\nL  记日志','pink',false]
  ];
  d.notes=notes.map(([title,text,color,pinned],i)=>({id:'N00'+(i+1),title,text,color,pinned,createdAt:now-(i+1)*86400000,updatedAt:now-i*86400000}));
  const events=[[4,'排查到缩略图请求重复，已合并同批请求。',1],[13,'任务已完结',1.3],[10,'上线后首轮数据平稳，继续观察两天。',2.3],[5,'已完成主看板和详情页草图。',3.2],[7,'联调清单已发给后端，明天跟进。',23],[12,'任务已完结',24],[4,'完成第一轮慢查询排查。',25],[8,'已提交评审。',27],[10,'补充崩溃监控。',48],[11,'和各组同步采集口径。',49],[2,'收集常见鉴权问题。',52],[7,'确认接口清单。',61],[10,'灰度发布完成。',72]];
- d.logs=events.map(([idx,text,h],i)=>({id:'L'+String(i+1).padStart(3,'0'),taskId:d.tasks[idx-1].id,text,kind:text==='任务已完结'?'auto':'manual',createdAt:now-h*3600000,updatedAt:now-h*3600000}));
+ d.logs=events.map(([idx,text,h],i)=>({id:'L'+String(i+1).padStart(3,'0'),taskId:d.tasks[idx-1].id,text,kind:text==='任务已完结'?'auto':'manual',completed:false,createdAt:now-h*3600000,updatedAt:now-h*3600000}));
  return d
 }
 function validData(x){
@@ -74,14 +78,24 @@ function validData(x){
    if(letter==='T'&&(!Object.hasOwn(stateNames,t.status)||!priorities.includes(t.priority)||!str(t.project)||!str(t.description)||!Number.isInteger(t.progress)||t.progress<0||t.progress>100||!str(t.due)||(t.due&&(!/^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(t.due)||isNaN(Date.parse(t.due))))||!stamp(t.completedAt)||!states.includes(t.prevStatus)||!Number.isInteger(t.prevProgress)||t.prevProgress<0||t.prevProgress>99||((t.status==='done')!==(t.progress===100))))return false;
    if(letter==='N'&&(!str(t.text)||!Object.hasOwn(noteColors,t.color)||typeof t.pinned!=='boolean'))return false;
    if((letter==='L'||letter==='R')&&(!str(t.taskId)||(t.taskId&&!x.tasks.some(a=>a.id===t.taskId))))return false;
-   if(letter==='L'&&(!str(t.text)||!['auto','manual'].includes(t.kind)))return false;
+   if(letter==='L'&&(!str(t.text)||!['auto','manual'].includes(t.kind)||('completed' in t&&typeof t.completed!=='boolean')))return false;
    if(letter==='R'&&(!['countdown','alarm'].includes(t.mode)||!['running','paused','finished'].includes(t.status)||![t.duration,t.remaining,t.endAt].every(stamp)))return false;
   }
  }
  return true
 }
 function normalizeData(data){
+ // Backups can contain retired states on active tasks or as the state to restore on reopen.
+ if(Array.isArray(data?.tasks))for(const t of data.tasks){
+  if(['waiting','tracking'].includes(t?.status))t.status='doing';
+  if(['waiting','tracking'].includes(t?.prevStatus))t.prevStatus='doing'
+ }
  if(!validData(data))throw Error('备份格式不正确，请选择 Worklog 导出的 JSON 文件');
+ for(const t of data.timers){
+  t.tone=timerTone(t);
+  t.snoozedAlarm=t.mode==='countdown'&&t.snoozedAlarm===true
+ }
+ for(const l of data.logs)l.completed=l.kind==='manual'&&!!l.taskId&&l.completed===true;
  data.accounts=sampleAccounts();
  data.selectedAccounts=[...new Set(data.selectedAccounts)];
  data.counters=Object.fromEntries(Object.keys(kinds).map(k=>[k,Number.isSafeInteger(data.counters?.[k])?data.counters[k]:0]));
@@ -105,7 +119,7 @@ function newId(prefix){
  return prefix+String(max+1).padStart(3,'0')
 }
 function addLog(text,taskId='',kind='manual',createdAt=Date.now()){
- const log={id:newId('L'),taskId,text,kind,createdAt,updatedAt:Date.now()};db.logs.unshift(log);return log
+ const log={id:newId('L'),taskId,text,kind,completed:false,createdAt,updatedAt:Date.now()};db.logs.unshift(log);return log
 }
 function saveTask(patch){
  const prev=patch.id?db.tasks.find(t=>t.id===patch.id):null;
@@ -133,5 +147,6 @@ function saveTask(patch){
 }
 function deleteTask(id){
  db.tasks=db.tasks.filter(t=>t.id!==id);
- for(const a of [...db.logs,...db.timers])if(a.taskId===id)a.taskId=''
+ for(const log of db.logs)if(log.taskId===id){log.taskId='';log.completed=false}
+ for(const timer of db.timers)if(timer.taskId===id)timer.taskId=''
 }
