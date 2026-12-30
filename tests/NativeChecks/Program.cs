@@ -31,6 +31,16 @@ class Checks
     [STAThread]
     static void Main(string[] args)
     {
+        if (args is ["--update-package", var zip, var version])
+        {
+            UpdateInstallChecks.Check(Path.GetDirectoryName(exe)!, Path.GetFullPath(zip), Version.Parse(version));
+            return;
+        }
+        if (args is ["--install-fixture", var fixture, var fixtureVersion])
+        {
+            UpdateInstallChecks.Install(fixture, Version.Parse(fixtureVersion));
+            return;
+        }
         var home = Directory.CreateTempSubdirectory("worklog-native-checks-");
         Environment.SetEnvironmentVariable("WORKLOG_HOME", home.FullName);
         Environment.SetEnvironmentVariable("WORKLOG_NO_BACKGROUND", "1");
@@ -328,6 +338,128 @@ class Checks
             if (opener.IsKeyboardFocused) throw new Exception("Blank press left focus on " + title);
         }
         window.Activate(); Pump();
+        void CheckUpdateMenu(bool live)
+        {
+            UpdateChecks.Check();
+            var saved = window.CheckRelease;
+            void Open()
+            {
+                Click(All<Button>(header).Single(b => AutomationProperties.GetName(b) == "更多"));
+                Pump();
+                Capture((FrameworkElement)popup.Child, "update-menu");
+                Choose("检查更新");
+            }
+            Button Retry() => All<Button>(popup.Child).Single(b => AutomationProperties.GetAutomationId(b) == "RetryUpdate");
+            string Status() => All<TextBlock>(popup.Child).Single(t => AutomationProperties.GetAutomationId(t) == "UpdateStatus").Text;
+            bool HasInstall() => All<Button>(popup.Child).Any(b => AutomationProperties.GetAutomationId(b) == "InstallUpdate");
+            var pending = new TaskCompletionSource<UpdateResult>();
+            CancellationToken token = default;
+            int calls = 0;
+            window.CheckRelease = cancellation => { token = cancellation; calls++; return pending.Task; };
+            Open();
+            if (!popup.IsOpen || Retry().IsEnabled || HasInstall() || !Status().Contains("正在检查"))
+                throw new Exception("Unexpected initial release check state");
+            Click(Retry()); Pump();
+            if (calls != 1) throw new Exception("Duplicate update request");
+            var release = new UpdateResult(UpdateStatus.Available, "v1.10.0", new ReleaseAsset(12, 12345, new string('1', 64)));
+            pending.SetResult(release);
+            Pump();
+            if (!Retry().IsEnabled || !Status().Contains("v1.10.0") || !HasInstall())
+                throw new Exception("Missing one-click update");
+            Capture((FrameworkElement)popup.Child, "update-available");
+            foreach (var state in new[] { UpdateStatus.Current, UpdateStatus.MissingPackage, UpdateStatus.AccessDenied,
+                UpdateStatus.Timeout, UpdateStatus.NoRelease, UpdateStatus.Unverified })
+            {
+                pending = new();
+                Click(Retry()); Pump();
+                if (HasInstall()) throw new Exception("Stale update action while retrying");
+                pending.SetResult(new(state, "v1.10.0")); Pump();
+                if (HasInstall() || !Retry().IsEnabled || !popup.IsOpen) throw new Exception("Invalid result for " + state);
+                Capture((FrameworkElement)popup.Child, "update-" + state);
+            }
+            pending = new();
+            Click(Retry()); Pump();
+            popup.IsOpen = false; Pump();
+            if (!token.IsCancellationRequested) throw new Exception("Closing the panel must cancel the request");
+            Click(All<Button>(header).Single(b => AutomationProperties.GetName(b) == "更多")); Pump();
+            var more = popup.Child;
+            pending.SetResult(new(UpdateStatus.Failed)); Pump();
+            if (!popup.IsOpen || popup.Child != more || !All<Button>(more).Any(b => AutomationProperties.GetName(b) == "检查更新"))
+                throw new Exception("A completed request replaced the next menu");
+            popup.IsOpen = false; Pump();
+            var savedInstaller = window.InstallRelease;
+            window.CheckRelease = _ => Task.FromResult(release);
+            void TryInstall(Exception? failure, string expected, string image)
+            {
+                int installs = 0;
+                CancellationToken download = default;
+                bool handoff = failure is System.ComponentModel.Win32Exception;
+                var result = new TaskCompletionSource();
+                window.InstallRelease = (info, progress, cancellation) =>
+                {
+                    if (info != release) throw new Exception("Wrong release");
+                    installs++;
+                    download = cancellation;
+                    progress.Report(handoff ? 102 : failure == null ? 43 : 101);
+                    if (handoff) return result.Task;
+                    return failure == null ? Task.Delay(Timeout.Infinite, cancellation) : Task.FromException(failure);
+                };
+                Open();
+                var action = All<Button>(popup.Child).Single(b => AutomationProperties.GetName(b) == "立即更新");
+                string? caption = null;
+                window.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
+                {
+                    var dialog = window.OwnedWindows.Cast<Window>().Single();
+                    Click(action); // A stale button cannot start a second install.
+                    if (handoff)
+                    {
+                        dialog.Close();
+                        if (download.IsCancellationRequested || !dialog.IsVisible)
+                            throw new Exception("Cancellation after handoff must be locked");
+                        result.SetException(failure!);
+                        Pump();
+                    }
+                    caption = All<TextBlock>(dialog).Single(t => AutomationProperties.GetAutomationId(t) == "InstallStatus").Text;
+                    Capture((FrameworkElement)dialog.Content, image);
+                    Click(All<Button>(dialog).Single(b => AutomationProperties.GetName(b) == (failure == null ? "取消" : "关闭")));
+                }));
+                Click(action); Pump();
+                if (installs != 1 || caption?.Contains(expected) != true || (failure == null && !download.IsCancellationRequested)
+                    || window.OwnedWindows.Count != 0 || !window.IsVisible || !window.IsEnabled)
+                    throw new Exception("Incorrect update dialog state: " + caption);
+            }
+            TryInstall(null, "43%", "update-downloading");
+            TryInstall(new InvalidDataException("sensitive details"), "校验失败", "update-integrity");
+            TryInstall(new System.Net.Http.HttpRequestException(), "下载失败", "update-network");
+            TryInstall(new System.ComponentModel.Win32Exception(), "无法启动", "update-handoff");
+            window.InstallRelease = savedInstaller;
+            window.CheckRelease = saved;
+            if (live)
+            {
+                Open();
+                var deadline = Environment.TickCount64 + 20000;
+                while (popup.IsOpen && !Retry().IsEnabled && Environment.TickCount64 < deadline) { Pump(); Thread.Sleep(15); }
+                if (!popup.IsOpen || !Retry().IsEnabled) throw new Exception("Update check did not finish");
+                Console.WriteLine("Live GitHub Releases result: " + Status());
+                Capture((FrameworkElement)popup.Child, "update-live");
+                popup.IsOpen = false; Pump();
+            }
+        }
+        if (args.Contains("--updates-only") || args.Contains("--updates-live"))
+        {
+            CheckUpdateMenu(args.Contains("--updates-live"));
+            // Last test only. Simulate the helper accepting the handoff and exercise normal shutdown.
+            window.CheckRelease = _ => Task.FromResult(new UpdateResult(UpdateStatus.Available, "v1.10.0",
+                new ReleaseAsset(12, 12345, new string('1', 64))));
+            window.InstallRelease = (_, progress, _) => Task.Run(() => { progress.Report(100); progress.Report(101); progress.Report(102); });
+            Invoke("ShowUpdateCheck"); Pump();
+            Click(All<Button>(popup.Child).Single(b => AutomationProperties.GetName(b) == "立即更新"));
+            if (!true.Equals(typeof(MainWindow).GetField("quitting", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(window)))
+                throw new Exception("Accepted update must quit the old app");
+            Console.WriteLine(home.FullName);
+            Console.WriteLine("Release selection, matching ZIP, one-click action, progress, failures, retry, cancellation and shutdown passed.");
+            return;
+        }
         void CheckTimers() => TimerChecks.Check(window, store, (view, name) => Capture(view, name), Pump, () => Invoke("Tick"));
         if (args.Contains("--timers-only"))
         {
@@ -494,6 +626,7 @@ class Checks
         if (!store.Snapshot().Tasks.Any(t => t.Title == "测试快捷添加")) throw new Exception("Quick add");
         CheckTaskProgress();
         CheckTimers();
+        CheckUpdateMenu(false);
         CheckQuotaRefresh();
         window.Hide();
         Console.WriteLine(home.FullName);

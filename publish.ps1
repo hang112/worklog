@@ -1,10 +1,21 @@
 [CmdletBinding()]
-param([string]$Destination, [switch]$Package)
+param(
+    [string]$Destination,
+    [switch]$Package,
+    [ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+$')][string]$Version,
+    [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9][A-Za-z0-9._-]*$')][string]$ReleaseRepository
+)
 if (-not $Destination) { $Destination = Join-Path $PSScriptRoot "dist" }
 $ErrorActionPreference = 'Stop'
+if (!$Version) {
+    $desktop = [xml](Get-Content -LiteralPath (Join-Path $PSScriptRoot 'src\Desktop\Desktop.csproj') -Raw -Encoding UTF8)
+    $Version = $desktop.Project.PropertyGroup.Version
+}
+$publishProperties = @("-p:Version=$Version")
+if ($ReleaseRepository) { $publishProperties += "-p:ReleaseRepository=$ReleaseRepository" }
 foreach ($project in @("Desktop","Cli")) {
     $file = Join-Path $PSScriptRoot "src\$project\$project.csproj"
-    dotnet publish $file -c Release --self-contained false -o $Destination -p:DebugType=None -p:DebugSymbols=false --nologo
+    dotnet publish $file -c Release --self-contained false -o $Destination -p:DebugType=None -p:DebugSymbols=false --nologo @publishProperties
     if ($LASTEXITCODE -ne 0) {throw "Publish failed ($project)"}
 }
 foreach ($doc in @('README.md','CLI.md','SUB2API.md','LICENSE-lucide.txt')) {

@@ -223,7 +223,7 @@ internal sealed partial class MainWindow : Window
         string msg = e is WorklogException or ArgumentException ? e.Message : "操作失败，请检查数据目录和文件权限";
         Flash(msg);
     }
-    void Flash(string message, Action? undo = null)
+    internal void Flash(string message, Action? undo = null)
     {
         var caption = Text(message, 11.5);
         caption.TextWrapping = TextWrapping.Wrap;

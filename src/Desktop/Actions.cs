@@ -116,6 +116,7 @@ internal sealed partial class MainWindow
         Add("额度设置", () => QuotaDialog.Open(this, store));
         Add("导出备份", Export);
         Add("导入备份", Import);
+        Add("检查更新", ShowUpdateCheck);
         Add("隐藏到托盘", Conceal);
         Add("退出", Quit);
         ShowPopup(header, commands, 155);

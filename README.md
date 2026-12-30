@@ -1,5 +1,7 @@
 # Worklog · Windows 本地工作日志
 
+[下载 Windows x64 最新版 ZIP](https://github.com/hang112/worklog/releases/latest/download/Worklog-Windows-x64.zip) · [查看发布记录](https://github.com/hang112/worklog/releases)
+
 双击发布目录中的 **Worklog.Desktop.exe** 打开深色任务小窗。首次使用时任务列表为空。命令行入口是同一目录下的 **worklog.exe**。两端共享本机 SQLite 数据库，可同时运行。日常记录不需要联网。
 
 适用 Windows 10 / 11 x64 和 [.NET 10 桌面运行时](https://dotnet.microsoft.com/zh-cn/download/dotnet/10.0)。压缩包请解压到普通目录，保留两个程序和所有依赖文件。无需管理员权限，不会修改 PATH 或注册开机启动。
@@ -94,6 +96,15 @@
 - 「…」菜单可导出和导入 JSON 备份。导入会替换本地记录，覆盖前自动在数据目录的 `backups` 子目录保存原数据。备份不含密钥，不会改变当前信任的服务器地址。换机需重新连接并选择账号。
 - 数据库和备份含有工作内容及账号元数据，保存在本地，未额外加密。请妥善保管。恢复后重新查询记录及版本，避免重放旧的 CLI 请求。
 
+## 检查更新
+
+点主窗口「…」→「检查更新」查看本机版本和 GitHub Releases 最新正式版。仅手动检查时才查询发布信息。无需源码、Git 仓库或开发工具。检查不会下载程序或覆盖文件。
+
+- 发现适合当前架构的新版后，点「立即更新」。Worklog 会下载完整 ZIP，核对 GitHub 提供的 SHA-256、文件清单、版本和架构，再自动退出、替换程序并重新打开。下载和校验时可取消，开始安装后请等待重启。
+- 更新需要程序目录可写。下载或校验失败会保留当前程序。替换文件失败或新版未能打开主窗口时，更新助手会自动尝试恢复并打开旧版。若提示文件占用，请先关闭正在使用该目录的其他程序再重试。
+- 仅替换发布包中的程序及随附文档。任务、计时器、设置、Windows 凭据和自行导出的文件保留原位。请勿把自己的文件命名为发布包中已有的文件名。
+- 默认从 [Worklog 公开发布页](https://github.com/hang112/worklog/releases) 获取更新，无需登录 GitHub。若 GitHub 限制匿名访问，应用会尝试使用本机 Git Credential Manager 已有的登录凭据重试。应用不保存令牌。
+
 ## 从源码构建
 
 在工程根目录使用 .NET 10 SDK 和 PowerShell。首次构建由 NuGet 还原依赖。若发布目录的程序正在运行，先从托盘正常退出，或用 `-Destination` 指定另一个目录。
@@ -105,6 +116,14 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\publish.ps1
 
 产物在 `dist\`。发布脚本加 `-Package` 可同时生成 ZIP。桌面端使用 WPF，命令行和桌面端均调用 `src/Core`，SQLite 使用 Windows 自带的 winsqlite3。原来的 `Worklog.html` 是独立的交互原型，浏览器数据与桌面端分开。原型说明保留在 `docs/prototype.md`。
 
+发布更新时，使用同一个三段版本号打包并创建正式 Release。例如下列命令生成 1.0.2 版，随后将生成的 `Worklog-Windows-x64.zip` 上传到发布仓库的 `v1.0.2` 正式版附件，设为最新版本。脚本只在本地打包，不会上传。使用独立发布仓库时，每次打包均需指定相同的 `-ReleaseRepository`。
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\publish.ps1 -Package -Version 1.0.2
+```
+
+更新器接受当前清单中的 16 个文件，ZIP 最大 128 MiB，解压后最大 256 MiB。请原样上传发布脚本生成的 ZIP。GitHub Releases 的附件需要有 `sha256:` 摘要。安装助手由当前版本临时复制，待新版打开主窗口后清理备份。
+
 ### 验证
 
 先发布，再运行以下命令。测试使用独立的临时数据目录。桌面测试会短暂显示测试窗口和提醒，额度测试仅访问本机回环模拟服务，结束时清理临时凭据。Python 脚本使用 Python 3 标准库。
@@ -115,6 +134,10 @@ python tests\desktop_smoke.py
 python tests\quota_smoke.py
 dotnet run --project tests\NativeChecks -c Release
 ```
+
+用 `dotnet run --project tests\NativeChecks -c Release -- --updates-only` 可离线验证更新菜单、版本比较、下载校验和取消操作。换成 `--updates-live` 会额外发起一次真实的发布检查，不下载文件。
+
+用 `dotnet run --project tests\NativeChecks -c Release -- --update-package .\Worklog-Windows-x64.zip 1.0.2` 可测试一个比本地版本更新的可信 ZIP。测试会从 `dist`（或 `WORKLOG_TEST_EXE` 所在目录）复制当前版，在独立的临时目录中运行真实程序，验证升级、文件占用回滚、启动失败回滚及用户数据保留。
 
 原生控件测试会检查四列布局、任务进展和历史记录、右键完结与重开、优先级与进度快捷编辑，以及不同行高下的拖动和复位。用 `dotnet run --project tests\NativeChecks -c Release -- --progress-only` 可以单独验证进展的选中、完成、恢复和草稿保留。测试输出的临时目录里有 `progress-selected.png`、`progress-checked.png`、`detail-progress.png` 和 `progress-completed.png` 等截图。
 

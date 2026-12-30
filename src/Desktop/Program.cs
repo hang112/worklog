@@ -14,6 +14,9 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args is ["--apply-update", ..]) return UpdateInstaller.Apply(args);
+        bool startingUpdate = args is ["--updated" or "--rolled-back", _, _];
+        if (!startingUpdate && UpdateInstaller.Busy()) return 0;
         bool background = args.Contains("--background");
         string name = @"Local\Worklog-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Store.Home.ToUpperInvariant())))[..24];
         using var wake = new EventWaitHandle(false, EventResetMode.AutoReset, name + "-show");
@@ -25,9 +28,20 @@ internal static class Program
             var store = new Store();
             var win = new MainWindow(store, wake, name);
             app.MainWindow = win;
+            if (startingUpdate)
+            {
+                void Ready(object? sender, EventArgs e)
+                {
+                    win.ContentRendered -= Ready;
+                    UpdateInstaller.ConfirmStartup(args, win);
+                    startingUpdate = false;
+                }
+                win.ContentRendered += Ready;
+            }
             app.DispatcherUnhandledException += (_, e) =>
             {
                 Trace(e.Exception); e.Handled = true;
+                if (startingUpdate) { app.Shutdown(1); return; }
                 if (win.IsVisible) win.Warn(e.Exception);
             };
             if (!background) win.Reveal();
@@ -36,7 +50,7 @@ internal static class Program
         catch (Exception ex)
         {
             Trace(ex);
-            if (!background) MessageBox.Show("Worklog 启动失败。请检查本地数据目录和 .NET 10 运行时。\n" + ex.Message, "Worklog");
+            if (!background && !startingUpdate) MessageBox.Show("Worklog 启动失败。请检查本地数据目录和 .NET 10 运行时。\n" + ex.Message, "Worklog");
             return 1;
         }
         finally { mutex.ReleaseMutex(); }
